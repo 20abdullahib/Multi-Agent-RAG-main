@@ -1,0 +1,106 @@
+# Development Guide
+
+Everything you need to work on the codebase: tests, conventions, extension recipes, and the full list of known issues.
+
+---
+
+## Development Setup
+
+Follow [Getting Started](getting-started.md). For code changes you typically want the cache disabled and a small corpus:
+
+```dotenv
+CACHE_ENABLED=False
+```
+
+## Running Tests
+
+pytest is **not** in `requirements.txt` - install it once:
+
+```bash
+pip install pytest            # optional: pytest-cov for coverage
+
+pytest tests/ -v              # run the suite
+pytest --cov=src tests/       # with coverage
+```
+
+Current coverage is minimal: `tests/test_models.py` contains 2 unit tests validating the `Query` and `AgentResponse` schemas (required fields, defaults, error states). Good first contributions: agent unit tests using `src/agents/mock_agents.py`, and tests for `RAGEvaluator`.
+
+## Manual Smoke Scripts
+
+| Script | What it does |
+|--------|--------------|
+| `test_gemma_local.py` | Loads `google/gemma-2-2b-it` directly (pipeline, with an `AutoModelForCausalLM` fallback) and asks for a short Persian sentence. Useful to verify model download, HF access, and RAM (~2 GB). |
+| `test_openrouter.py` | **Misnamed.** Despite the filename it does not call OpenRouter - it defines `PersianPhiAnswerAgent`, an experimental answer agent built on `amirakhlaghiqqq/PersianPhi` (fine-tuned Phi-3.5-mini for Persian, `trust_remote_code=True`). It is not wired into `main.py`; treat it as a reference for swapping answer models. |
+
+## Code Conventions
+
+- **Standard output envelope:** every agent returns `AgentResponse`; never raise across agent boundaries.
+- **Error handling:** broad `try/except` per agent `process()`; log with `logger.exception`; failures become `success=False` responses.
+- **Async hygiene:** offload CPU-bound work with `await asyncio.to_thread(...)` (see Retriever, Reasoner).
+- **Logging:** module-level `logging.getLogger(__name__)`; startup logs in `main.py` use emoji prefixes (existing style).
+- **Typing & docs:** type hints and docstrings on constructors and public methods; Pydantic v2 models for all cross-boundary data.
+- **Scripts:** standalone scripts do `sys.path.append(<project root>)` and import from `src.*`; run them from the repo root.
+- **Naming:** snake_case modules/functions, PascalCase classes; agent instance names describe the model (e.g. `Planner_Nemotron3`).
+
+## How to Extend
+
+### Add a new agent
+
+See the step-by-step at the end of [agents.md](agents.md).
+
+### Swap the answer LLM
+
+1. Set `ANSWER_MODEL=<hf-id>` (and `DEVICE`, `TEMPERATURE`, `MAX_TOKENS` as needed).
+2. Check `_build_prompt` - the Gemma `<start_of_turn>` template must be replaced for other families (see `test_openrouter.py` for a Phi-3 style `<|user|>` template).
+3. Gated models need a one-time HuggingFace license acceptance + token.
+
+### Change the embedding model
+
+1. The Reasoner reads `EMBEDDING_MODEL`, but the `VectorStoreManager` uses its own constructor default (`BAAI/bge-m3`) that `main.py` does not wire to the env var - update `main.py` to pass `model_name=os.getenv("EMBEDDING_MODEL", "BAAI/bge-m3")` so retrieval and dedup stay consistent.
+2. Delete `./data/chroma_db` and re-run `scripts/ingest_data.py` (vectors from different models are incompatible).
+
+### Activate the metadata filters
+
+`PlanOutput.filters` is already in the schema. Chroma supports `where` filters - thread `plan.filters` into `VectorStoreManager.search(...)` when you want category/date scoping.
+
+### Fill in the placeholders
+
+`src/core/embeddings.py`, `src/core/reranker.py`, `src/memory/session.py`, `src/memory/long_term.py`, and the `Dockerfile` are empty on purpose - extract the embedding/reranking logic from `VectorStoreManager`/`ReasonerAgent`, add a Redis- or file-backed session/long-term memory, and containerize the app (see [Deployment](deployment.md)).
+
+---
+
+## Known Issues and Gotchas
+
+1. **Committed API key.** The checked-in `.env` contains a real OpenRouter key. Rotate it at OpenRouter, generate a fresh one, and keep it only in a local (gitignored) `.env`. Never paste real keys into docs, chats, or commits.
+2. **Redis port mismatch.** Sample `.env`: `redis://localhost:6381/0`; `docker-compose.yml`: `6379`. Align one of them or the cache silently disables.
+3. **Empty `Dockerfile`.** Only Redis is containerized today; see [Deployment](deployment.md) for a suggested app image.
+4. **`src/utils/config.py` is broken if imported.** Its `Settings` requires `openai_api_key`, which the sample `.env` does not define -> `ValidationError` at import. The running app does not import it (it uses `os.getenv` directly). Either remove the class, give the field a default, or add the key to `.env`.
+5. **UTF-16 encoded text files.** `requirements.txt` and `.gitignore` are saved as UTF-16 (with BOM). pip and git cope with the BOM, but many editors/CI lint tools misread them. Re-save as UTF-8 if your toolchain complains:
+   `Get-Content requirements.txt | Set-Content -Encoding UTF8 requirements.txt`
+6. **Empty placeholder modules.** `src/core/embeddings.py`, `src/core/reranker.py`, `src/memory/session.py`, `src/memory/long_term.py`, `src/evaluation/__init__.py` are empty (see placeholders section above).
+7. **`/v1/chat/stream` loses context.** The route runs the full pipeline, then calls `answer_agent.stream(query, {})` with an **empty** shared context. The streamed answer is generated without the retrieved context (and generation happens twice). Fix: capture the `final_context` from the pipeline run and pass it into `stream(...)`.
+8. **`shared_context["final_docs"]` is clobbered.** `ReasonerAgent` writes a list of doc dicts, but the orchestrator then merges the Reasoner `metadata` (which contains `final_docs` as an int count) over it. Anything reading `final_docs` after the merge sees an `int`. Use `final_context` instead (or rename the metadata key).
+9. **Answer generation blocks the event loop.** `LocalAnswerAgent.process` calls the HF `pipeline(...)` synchronously (no `asyncio.to_thread`), stalling all other requests during generation. Wrap it like the Retriever/Reasoner do.
+10. **Streaming is chunked, not token-level.** `stream()` generates the full text first, then slices it into 10-char pieces.
+11. **In-process conversation memory.** History lives in one Python process: it is lost on restart and not shared across Uvicorn workers. With `--workers > 1` users will see amnesia. The `long_term.py`/`session.py` placeholders are the natural place for a Redis-backed fix.
+12. **`clear_memory()` cannot clear all sessions.** With `session_id=None` it returns `False` by design; only per-session clearing works.
+13. **Redis `clear()` uses `KEYS`.** Acceptable for small deployments; prefer `SCAN` under load.
+14. **No API authentication.** The service has no auth, CORS, or rate limiting - do not expose it publicly without adding them.
+15. **4-bit quantization is a no-op on CPU.** `bitsandbytes` 4-bit targets CUDA; on CPU the code logs a warning and falls back to full precision (`USE_4BIT=True` is harmless but ineffective).
+
+## Security Checklist
+
+- [ ] Rotate the leaked OpenRouter key; verify `.env` stays gitignored.
+- [ ] Add authentication (e.g. API-key header dependency in FastAPI) before any external exposure.
+- [ ] Add rate limiting (e.g. `slowapi`) - the pipeline is expensive.
+- [ ] Sanitize/limit `query.text` length to bound prompt size and cost.
+- [ ] Review logs: agents log query prefixes; avoid logging secrets.
+- [ ] Pin and audit dependencies periodically (`requirements.txt` is a full freeze).
+
+## Suggested Roadmap
+
+1. Fix issues 7, 8, 9 (streaming context, key clobbering, blocking generation).
+2. Containerize the app; wire `EMBEDDING_MODEL` consistently.
+3. Redis-backed memory (`session.py` / `long_term.py`) for multi-worker deployments.
+4. Extend evaluation: pipeline-level ranking, answer-quality metrics, latency tracking.
+5. Add auth + rate limiting for production.
