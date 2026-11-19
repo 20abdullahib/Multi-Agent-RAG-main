@@ -24,7 +24,7 @@ Multi-Agent-RAG/
 |   |-- agents/
 |   |   |-- __init__.py              # exports BaseAgent
 |   |   |-- base.py                  # BaseAgent ABC: async process(query, shared_context) -> AgentResponse
-|   |   |-- retriever_agent.py       # BGE-M3 semantic search over ChromaDB (top_k=10 default)
+|   |   |-- retriever_agent.py       # Cloud-embedding semantic search over ChromaDB (top_k=10 default)
 |   |   |-- planner_agent.py         # Nemotron structured-output planning + rule-based fallback
 |   |   |-- reasoner_agent.py        # filter -> dedup(cosine>0.85) -> cross-encoder rerank -> merge
 |   |   |-- answer_agent_local.py    # Gemma 2 2B local generation, Persian prompt, fallbacks, chunked stream
@@ -42,8 +42,8 @@ Multi-Agent-RAG/
 |   |-- core/
 |   |   |-- __init__.py
 |   |   |-- orchestrator.py          # GatewayOrchestrator: cache -> memory -> 4 stages -> memory -> cache
-|   |   |-- vector_store.py          # VectorStoreManager: persistent ChromaDB + HuggingFaceEmbeddings
-|   |   |-- embeddings.py            # (EMPTY - reserved)
+|   |   |-- vector_store.py          # VectorStoreManager: persistent ChromaDB + cloud embeddings
+|   |   |-- embeddings.py            # HFInferenceEmbeddings: cloud embeddings (HF Inference API)
 |   |   `-- reranker.py              # (EMPTY - reserved)
 |   |
 |   |-- evaluation/
@@ -87,6 +87,7 @@ Multi-Agent-RAG/
 ```
 main.py
   |-- src.core.vector_store.VectorStoreManager
+  |-- src.core.embeddings.HFInferenceEmbeddings
   |-- src.core.orchestrator.GatewayOrchestrator
   |     |-- src.agents.*           (4 agents + BaseAgent contract)
 |     |-- src.cache.redis_client.RedisCache

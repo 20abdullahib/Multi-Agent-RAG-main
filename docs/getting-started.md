@@ -11,10 +11,10 @@ This guide walks you from a fresh clone to a running Multi-Agent RAG API.
 | OS | Windows, Linux, or macOS |
 | Python | 3.10 or newer (the development environment uses 3.14) |
 | RAM | 4 GB minimum for the full stack; extra headroom recommended for local LLM inference |
-| Disk | ~4 GB for Python packages + model weights (Gemma 2 2B ~1.5 GB, BGE-M3 ~2.3 GB) |
+| Disk | ~2.5 GB for Python packages + the local answer model (Gemma 2 2B ~1.5 GB; embeddings run in the cloud) |
 | Redis | Optional - only needed for response caching (Docker or native install) |
 | OpenRouter API key | Optional - enables LLM-based planning on the free tier. Without it the Planner silently falls back to rule-based logic |
-| HuggingFace account | Optional - `google/gemma-2-2b-it` is a **gated model**: accept the license on the model page and provide a token on first download |
+| HuggingFace account | **Required** - `HF_TOKEN` for the cloud embedding API; plus accept the Gemma 2 license (gated) for the local answer model |
 
 ---
 
@@ -76,8 +76,11 @@ TEMPERATURE=0.3
 MAX_TOKENS=512
 USE_4BIT=True
 
+# HuggingFace Inference API (cloud embeddings - REQUIRED)
+HF_TOKEN=hf_xxxxxxxxxxxxxxxxxxxx
+
 # Embedding models
-EMBEDDING_MODEL=BAAI/bge-m3
+EMBEDDING_MODEL=Qwen/Qwen3-Embedding-0.6B
 CROSS_ENCODER_MODEL=cross-encoder/ms-marco-MiniLM-L-6-v2
 
 # Memory
@@ -103,9 +106,9 @@ Option B - native Redis: install and run `redis-server`, then make sure `REDIS_U
 
 Option C - skip Redis entirely: set `CACHE_ENABLED=False` (or just ignore the startup warning).
 
-## 6. HuggingFace Access for Gemma 2 (First Download Only)
+## 6. HuggingFace Token and Gemma 2 Access
 
-`google/gemma-2-2b-it` is a gated model:
+Cloud embeddings call the HuggingFace Inference API and **require `HF_TOKEN`** (free account). Additionally, `google/gemma-2-2b-it` is a gated model:
 
 1. Log in at huggingface.co, open the model page, and accept Google's license.
 2. Create an access token and authenticate, e.g. `huggingface-cli login`, or set the `HF_TOKEN` environment variable.
@@ -120,6 +123,7 @@ What it does:
 
 - Creates the persistent ChromaDB store at `./data/chroma_db` (collection `rag_documents`).
 - Inserts **6 sample documents** (`doc_1` ... `doc_6`) - a mix of Persian and English texts about AI, embeddings, LLMs, ChromaDB, RAG, and evaluation metrics.
+- **Embedding model change:** vectors from different embedding models are incompatible - if you previously ingested with BGE-M3 (or any other model), delete ``./data/chroma_db`` before re-running this script.
 - **Idempotent:** if the store already contains documents it skips ingestion. To rebuild from scratch, delete `./data/chroma_db` (or temporarily set `reset_db=True` in the script).
 
 ## 8. Run the API Server
@@ -132,7 +136,7 @@ Startup sequence (all steps are logged):
 
 1. Loads `.env` and configures logging.
 2. Initializes the persistent `VectorStoreManager` and logs the document count.
-3. Instantiates the four agents: Retriever (BGE-M3), Planner (Nemotron via OpenRouter), Reasoner (BGE-M3 + cross-encoder), Answer (Gemma 2 local). The first run downloads the models.
+3. Initializes the shared cloud embeddings client (HF Inference API), then instantiates the four agents: Retriever (ChromaDB search), Planner (Nemotron via OpenRouter), Reasoner (cloud embeddings + cross-encoder), Answer (Gemma 2 local). The first run downloads the Gemma and cross-encoder weights.
 4. Connects Redis (auto-disables on failure) and creates the in-process conversation memory.
 5. Builds the `GatewayOrchestrator` and injects it into the API routes.
 6. Serves with Uvicorn on `http://0.0.0.0:8000` (reload disabled).
@@ -169,6 +173,9 @@ Interactive Swagger UI: <http://localhost:8000/docs>
 |---------|-------------|
 | `Redis connection failed ... Cache disabled` warning at startup | Redis is not running or `REDIS_URL` is wrong. Remember the 6379 vs 6381 sample mismatch. The API still works without cache. |
 | 401/403 when downloading Gemma 2 | Gated model - accept the license on HuggingFace and provide a token (`huggingface-cli login` or `HF_TOKEN`). |
+| Embedding requests fail with 401/403 | Missing/invalid `HF_TOKEN` - create a token at huggingface.co/settings/tokens and set it in `.env`. |
+| Embedding requests fail with 429 | HuggingFace Inference rate limit - the client retries with backoff; lower request volume or use a PRO token. |
+| `Embedding failed after N attempts` | No network access to huggingface.co (proxy/firewall) or the provider is temporarily down. |
 | Logs say `Planner: Using rule-based logic (LLM unavailable)` | Missing/invalid `OPENROUTER_API_KEY`, or the free model is temporarily unavailable. The pipeline continues with heuristics. |
 | First request is very slow | Models are downloading (several GB). Subsequent requests are faster; CPU inference adds a few seconds per answer. |
 | 4-bit quantization warning on CPU | `bitsandbytes` 4-bit mainly targets CUDA. On CPU-only machines the code detects the failure and **falls back to a full-precision load** - this is expected. |

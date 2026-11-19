@@ -4,10 +4,11 @@ import logging
 from typing import Dict, Any, Optional, List, Set
 
 import numpy as np
-from sentence_transformers import SentenceTransformer, CrossEncoder
+from sentence_transformers import CrossEncoder
 
 from src.agents.base import BaseAgent
 from src.models.schemas import Query, AgentResponse, Document, Context
+from src.core.embeddings import HFInferenceEmbeddings
 
 logger = logging.getLogger(__name__)
 
@@ -26,7 +27,8 @@ class ReasonerAgent(BaseAgent):
     def __init__(
             self,
             name: str,
-            embedding_model_name: str = "BAAI/bge-m3",
+            embeddings: Optional[HFInferenceEmbeddings] = None,
+            embedding_model_name: str = "Qwen/Qwen3-Embedding-0.6B",
             cross_encoder_model_name: str = "cross-encoder/ms-marco-MiniLM-L-6-v2",
             similarity_threshold: float = 0.85,
     ):
@@ -35,7 +37,8 @@ class ReasonerAgent(BaseAgent):
 
         Args:
             name: Agent name.
-            embedding_model_name: Model used for semantic deduplication.
+            embeddings: Optional shared HFInferenceEmbeddings instance (cloud).
+            embedding_model_name: Cloud model ID used when embeddings is not injected.
             cross_encoder_model_name: Model used for re-ranking query-document pairs.
             similarity_threshold: Cosine similarity threshold for dedup (docs above this are considered duplicates).
         """
@@ -43,10 +46,11 @@ class ReasonerAgent(BaseAgent):
 
         self.similarity_threshold = similarity_threshold
 
-        # Load the embedding model for deduplication (same as Retriever for consistency)
-        logger.info(f"Loading embedding model for dedup: {embedding_model_name}...")
-        self.embedding_model = SentenceTransformer(embedding_model_name, device="cpu")
-        logger.info("Embedding model loaded successfully.")
+        # Cloud embeddings for deduplication (HuggingFace Inference API)
+        if embeddings is None:
+            embeddings = HFInferenceEmbeddings(model_name=embedding_model_name)
+        self.embeddings = embeddings
+        logger.info(f"Cloud embeddings ready for dedup: {self.embeddings.model_name}.")
 
         # Load the Cross-Encoder for re-ranking (small and fast)
         logger.info(f"Loading cross-encoder model: {cross_encoder_model_name}...")
@@ -82,11 +86,8 @@ class ReasonerAgent(BaseAgent):
 
         # 3. Compute embeddings for all docs
         texts = [doc.text for doc in unique_docs]
-        embeddings = self.embedding_model.encode(
-            texts,
-            normalize_embeddings=True,  # Crucial for cosine similarity
-            show_progress_bar=False,
-        )
+        # Cloud embeddings (L2-normalized -> cosine similarity == dot product)
+        embeddings = np.asarray(self.embeddings.embed_documents(texts), dtype=np.float32)
 
         # 4. Semantic deduplication
         kept_indices = []

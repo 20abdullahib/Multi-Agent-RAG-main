@@ -26,7 +26,7 @@ The system is a **sequential four-agent pipeline** wrapped by a gateway orchestr
              |                                                       |
              |  +-----------+   +-----------+   +-----------+        |
              |  | RETRIEVER |-->|  PLANNER  |-->| REASONER  |        |
-             |  | BGE-M3    |   | Nemotron  |   | BGE-M3 +  |        |
+             |  | Qwen3 emb |   | Nemotron  |   | Cloud emb |        |
              |  | ChromaDB  |   | OpenRouter|   | X-Encoder |        |
              |  | top-10    |   | how many  |   | dedup ->  |        |
              |  | docs      |   | docs?     |   | rerank -> |        |
@@ -53,11 +53,12 @@ The system is a **sequential four-agent pipeline** wrapped by a gateway orchestr
 | Component | File | Role |
 |-----------|------|------|
 | `GatewayOrchestrator` | `src/core/orchestrator.py` | Sequences agents, cache check, memory prepend/store, error handling |
-| `RetrieverAgent` | `src/agents/retriever_agent.py` | Embeds the query and runs semantic search on ChromaDB |
+| `RetrieverAgent` | `src/agents/retriever_agent.py` | Embeds the query (cloud) and runs semantic search on ChromaDB |
 | `PlannerAgent` | `src/agents/planner_agent.py` | Decides how many of the retrieved docs are actually needed (LLM, rule-based fallback) |
 | `ReasonerAgent` | `src/agents/reasoner_agent.py` | Filters to N docs, deduplicates semantically, re-ranks with a cross-encoder, merges context |
 | `LocalAnswerAgent` | `src/agents/answer_agent_local.py` | Generates the final answer locally with Gemma 2 2B |
 | `VectorStoreManager` | `src/core/vector_store.py` | Persistent ChromaDB wrapper (add/search/count) |
+| `HFInferenceEmbeddings` | `src/core/embeddings.py` | Cloud embedding client (HF Inference API) shared by retrieval and dedup |
 | `RedisCache` | `src/cache/redis_client.py` | Query -> response cache with per-user keys and TTL |
 | `ConversationMemory` | `src/memory/conversation_memory.py` | Per-session chat history (in-process) |
 | API routes | `src/api/routes.py` | `/v1/chat`, `/v1/chat/stream` (SSE), `/v1/health` |
@@ -70,9 +71,9 @@ The system is a **sequential four-agent pipeline** wrapped by a gateway orchestr
 1. **Client** sends `POST /v1/chat` with a `Query` (`user_id`, `session_id`, `text`, optional `metadata`).
 2. **Cache check** - if Redis is enabled, the orchestrator looks up the *original* query text (whitespace-normalized) keyed per user. A hit returns the cached `AgentResponse` immediately; the pipeline is skipped.
 3. **Memory prepend** - if the session has history, the last 3 turns are formatted as `Previous conversation: ...` and prepended: `"{context}\n\nUser: {original text}"`. Downstream agents (including the Retriever) see this enriched text, so conversation context influences retrieval.
-4. **Retriever** - embeds the (possibly enriched) query with BGE-M3 and searches ChromaDB for the top-K documents (`top_k` from `query.metadata`, default 10). Results are written to `shared_context["retrieved_docs"]`.
+4. **Retriever** - embeds the (possibly enriched) query with the cloud embedding model and searches ChromaDB for the top-K documents (`top_k` from `query.metadata`, default 10). Results are written to `shared_context["retrieved_docs"]`.
 5. **Planner** - reads the retrieved docs. With an API key it asks the Nemotron LLM (structured output, `temperature=0.2`, `max_tokens=200`, 30 s timeout) to output a `PlanOutput`; otherwise it applies length heuristics. The decision is written to `shared_context["num_docs_needed"]`.
-6. **Reasoner** - keeps only the top `num_docs_needed` docs, removes semantic duplicates (cosine > 0.85 on normalized BGE-M3 vectors), re-scores survivors with the cross-encoder, sorts them, and merges the text into `[Document i]: ...` blocks inside a `Context` object.
+6. **Reasoner** - keeps only the top `num_docs_needed` docs, removes semantic duplicates (cosine > 0.85 on normalized cloud-embedding vectors), re-scores survivors with the cross-encoder, sorts them, and merges the text into `[Document i]: ...` blocks inside a `Context` object.
 7. **Answer** - builds a Gemma-2 chat-template prompt from the merged context (instruction: answer **only** from the context, reply in Persian) and generates up to `MAX_TOKENS` new tokens.
 8. **Memory store** - the original query (without context) and the final answer are appended to the session history (trimmed to `MAX_HISTORY`).
 9. **Cache store** - the serialized `AgentResponse` is cached under the original query text with the configured TTL.
@@ -158,7 +159,7 @@ Every stage returns the same envelope, `AgentResponse`, so the orchestrator can 
 ## 7. Concurrency Model
 
 - FastAPI + Uvicorn: a single async event loop.
-- CPU-bound stages are offloaded with `asyncio.to_thread`: vector search + embedding (Retriever), dedup + rerank (Reasoner).
+- Blocking stages are offloaded with `asyncio.to_thread`: embedding + vector search (Retriever), dedup embeddings + rerank (Reasoner). Embedding calls are now network I/O against the HF Inference API.
 - The Answer agent currently calls the HF `pipeline(...)` **synchronously**, which blocks the event loop for the duration of generation (see [Development Guide](development.md), known issue 11).
 - Conversation memory is plain in-process state (no locks); safe under Uvicorn's default single worker.
 
@@ -170,6 +171,7 @@ Every stage returns the same envelope, `AgentResponse`, so the orchestrator can 
 | Planner decides doc count | Saves answer tokens and reduces noise | Extra network hop (mitigated by free model + fallback) |
 | Rule-based planner fallback | Zero-cost availability | Less nuanced doc-count decisions |
 | Two-stage ranking (embedding + cross-encoder) | Cross-encoders are far more accurate on (query, doc) pairs | Extra CPU latency per doc |
+| Cloud embeddings (HF Inference API) | No ~2.3 GB local model; shared client; fast startup | Retrieval/dedup depend on network + HF rate limits |
 | Local answer model (Gemma 2 2B) | Privacy, zero API cost, good Persian support | Slower on CPU; gated download; fallback path needed |
 | Cache keyed on raw (normalized) query text per user | Simple, high hit rate for repeated questions | No semantic similarity matching; memory context not part of the key |
 | Memory prepended to the query text | Simple way to give retrieval conversational awareness | Enriched text can dilute the embedding signal |

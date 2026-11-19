@@ -6,7 +6,7 @@ from typing import List, Dict, Any, Optional
 
 import chromadb
 from chromadb.config import Settings as ChromaSettings
-from langchain_huggingface import HuggingFaceEmbeddings
+from src.core.embeddings import HFInferenceEmbeddings
 from langchain_chroma import Chroma
 from langchain_core.documents import Document as LCDocument
 
@@ -18,7 +18,8 @@ logger = logging.getLogger(__name__)
 class VectorStoreManager:
     """
     Manages the vector database using LangChain's Chroma wrapper.
-    Uses BAAI/bge-m3 (dimension 1024).
+    Uses Qwen/Qwen3-Embedding-0.6B (dimension 1024) via the HuggingFace
+    Inference API (cloud). Vectors are L2-normalized client-side.
 
     This implementation supports PERSISTENT storage:
     - By default (reset_db=False), it reuses the existing database.
@@ -28,16 +29,18 @@ class VectorStoreManager:
     def __init__(
             self,
             persist_directory: str = "./data/chroma_db",
-            model_name: str = "BAAI/bge-m3",
+            model_name: str = "Qwen/Qwen3-Embedding-0.6B",
             collection_name: str = "rag_documents",
-            reset_db: bool = False
+            reset_db: bool = False,
+            embeddings: Optional[HFInferenceEmbeddings] = None
     ):
         """
         Initialize the vector store manager.
 
         Args:
             persist_directory: Directory to persist ChromaDB data (FIXED path).
-            model_name: HuggingFace model ID for embeddings.
+            model_name: Cloud embedding model ID (HF Inference API).
+            embeddings: Optional pre-built HFInferenceEmbeddings to share.
             collection_name: Name of the Chroma collection.
             reset_db: If True, deletes the existing database on init. Default is False.
         """
@@ -55,13 +58,11 @@ class VectorStoreManager:
         logger.info(f"Using persistent database path: {self.persist_directory}")
 
         # ----- Load Embedding Model -----
-        logger.info(f"Loading embedding model: {model_name}...")
-        self.embeddings = HuggingFaceEmbeddings(
-            model_name=model_name,
-            model_kwargs={"device": "cpu"},
-            encode_kwargs={"normalize_embeddings": True}
-        )
-        logger.info("Embedding model loaded successfully.")
+        logger.info(f"Initializing cloud embeddings: {model_name} (HF Inference API)...")
+        if embeddings is None:
+            embeddings = HFInferenceEmbeddings(model_name=model_name)
+        self.embeddings = embeddings
+        logger.info(f"Cloud embeddings ready: {self.embeddings.model_name}.")
 
         # ----- Initialize Chroma Client with Persistent Settings -----
         self.client = chromadb.PersistentClient(

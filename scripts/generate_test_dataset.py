@@ -18,7 +18,7 @@ QUERIES = [
     {"query": "تفاوت AI و ML چیست؟", "relevant_doc_ids": ["doc_1", "doc_5"]},
 
     # Based on doc_2 (Persian Embedding)
-    {"query": "مدل BAAI/bge-m3 چیست؟", "relevant_doc_ids": ["doc_2"]},
+    {"query": "مدل Qwen/Qwen3-Embedding-0.6B چیست؟", "relevant_doc_ids": ["doc_2"]},
     {"query": "کاربرد مدل bge-m3 چیست؟", "relevant_doc_ids": ["doc_2"]},
     {"query": "مدل چندزبانه برای تولید بردار چیست؟", "relevant_doc_ids": ["doc_2"]},
     {"query": "جستجوی معنایی با چه مدلی انجام می‌شود؟", "relevant_doc_ids": ["doc_2"]},
@@ -47,7 +47,7 @@ QUERIES = [
 
     # Combined / Complex queries
     {"query": "تفاوت RAG و سیستم‌های جستجوی سنتی چیست؟", "relevant_doc_ids": ["doc_5", "doc_6"]},
-    {"query": "چگونه یک سیستم RAG با استفاده از Chromadb و BGE-M3 بسازیم؟", "relevant_doc_ids": ["doc_2", "doc_4", "doc_5"]},
+    {"query": "چگونه یک سیستم RAG با استفاده از Chromadb و Qwen3-Embedding بسازیم؟", "relevant_doc_ids": ["doc_2", "doc_4", "doc_5"]},
     {"query": "بهترین مدل برای جستجوی معنایی در زبان فارسی چیست؟", "relevant_doc_ids": ["doc_2"]},
     {"query": "ارزیابی سیستم RAG با چه متریک‌هایی انجام می‌شود؟", "relevant_doc_ids": ["doc_6"]},
 ]

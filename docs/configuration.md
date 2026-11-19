@@ -42,7 +42,7 @@ Every runtime knob in the Multi-Agent RAG system, where it is read, and what it 
 
 | Variable | Default (in code) | Description |
 |----------|-------------------|-------------|
-| `EMBEDDING_MODEL` | `BAAI/bge-m3` | Model used by the **Reasoner** for deduplication embeddings. Attention: the `VectorStoreManager` embedding model is a separate constructor default (`BAAI/bge-m3`) that `main.py` does **not** wire to this variable - if you change the embedding model, update both (see [Development Guide](development.md)) |
+| `EMBEDDING_MODEL` | `Qwen/Qwen3-Embedding-0.6B` | Cloud embedding model (HF Inference API) used by both the `VectorStoreManager` (retrieval) and the `Reasoner` (dedup). `main.py` wires it to both and shares one client |
 | `CROSS_ENCODER_MODEL` | `cross-encoder/ms-marco-MiniLM-L-6-v2` | Cross-encoder used for re-ranking |
 
 ### Memory
@@ -55,7 +55,7 @@ Every runtime knob in the Multi-Agent RAG system, where it is read, and what it 
 
 | Variable | Description |
 |----------|-------------|
-| `HF_TOKEN` | HuggingFace token - needed once to download the gated `google/gemma-2-2b-it` |
+| `HF_TOKEN` | **Required.** HuggingFace token for the Inference API (cloud embeddings); also used for the gated Gemma download |
 | `OPENAI_API_KEY` | Only required by the unused `src/utils/config.py` `Settings` class |
 
 ## Hardcoded Values (not env-configurable)
@@ -75,7 +75,7 @@ Every runtime knob in the Multi-Agent RAG system, where it is read, and what it 
 
 | Model | Role | Source | Size | Notes |
 |-------|------|--------|------|-------|
-| `BAAI/bge-m3` | Query + document embeddings (retrieval and dedup) | HuggingFace | ~2.3 GB | 1024-dim, multilingual (strong Persian), normalized embeddings |
+| `Qwen/Qwen3-Embedding-0.6B` | Query + document embeddings (retrieval and dedup) | HuggingFace Inference API (cloud) | 0.6B params, hosted | 1024-dim, 100+ languages, Apache-2.0, L2-normalized client-side |
 | `cross-encoder/ms-marco-MiniLM-L-6-v2` | Re-ranking (query, doc) pairs | HuggingFace | ~80 MB | Fast, MS MARCO trained |
 | `nvidia/nemotron-3-ultra-550b-a55b:free` | Planner LLM | OpenRouter (free tier) | hosted | Returns structured `PlanOutput` JSON |
 | `google/gemma-2-2b-it` | Answer LLM | HuggingFace (gated) | ~1.5 GB fp32, ~800 MB 4-bit | Multilingual, good Persian, 2.6B params |
@@ -86,5 +86,5 @@ Every runtime knob in the Multi-Agent RAG system, where it is read, and what it 
 - **Cache:** raise `CACHE_TTL` for mostly static corpora; set `CACHE_ENABLED=False` while iterating on prompts to avoid stale answers.
 - **Answer quality:** lower `TEMPERATURE` (e.g. `0.1`) for factual Q&A; raise `MAX_TOKENS` for long explanatory answers.
 - **Dedup aggressiveness:** `similarity_threshold=0.85` is passed in `main.py`; lower it (e.g. `0.8`) to merge near-duplicates more aggressively.
-- **Changing the embedding model:** delete `./data/chroma_db` and re-run `scripts/ingest_data.py` - vectors from different models are incompatible. Remember the `EMBEDDING_MODEL` env var currently only affects the Reasoner, not the store.
+- **Changing the embedding model:** `EMBEDDING_MODEL` wires to both the vector store and the Reasoner (one shared client). After changing it, delete `./data/chroma_db` and re-run `scripts/ingest_data.py` - vectors from different models are incompatible. Also verify the new model is served by the Inference provider (`hf-inference` primary, DeepInfra router fallback).
 - **Conversation awareness:** `MAX_HISTORY` controls how many turns are kept; the orchestrator always prepends the last 3.

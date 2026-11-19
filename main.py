@@ -25,6 +25,7 @@ print("📦 Importing core components...")
 try:
     from src.core.vector_store import VectorStoreManager
     from src.core.orchestrator import GatewayOrchestrator
+    from src.core.embeddings import HFInferenceEmbeddings
 
     print("✅ Core components imported.")
 except Exception as e:
@@ -101,7 +102,7 @@ except Exception as e:
 print("🏗️  Creating FastAPI application...")
 app = FastAPI(
     title="Multi-Agent RAG System",
-    description="Professional RAG with Retriever (BGE-M3), Planner (Nemotron 3 Ultra), Reasoner (BGE+CrossEncoder), Answer (Gemma 2 2B - Local)",
+    description="Professional RAG with Retriever (Qwen3-Embedding via HF Inference), Planner (Nemotron 3 Ultra), Reasoner (CloudEmbed+CrossEncoder), Answer (Gemma 2 2B - Local)",
     version="1.0.0"
 )
 logger.info("✅ FastAPI application created.")
@@ -111,11 +112,26 @@ logger.info("✅ FastAPI application created.")
 # ----------------------------------------------------------------------
 logger.info("🚀 Initializing Multi-Agent RAG Pipeline...")
 
+# ----- Step 2.0: Cloud Embeddings (HuggingFace Inference API) -----
+logger.info("Initializing Cloud Embeddings (HuggingFace Inference API)...")
+try:
+    embeddings = HFInferenceEmbeddings(
+        model_name=os.getenv("EMBEDDING_MODEL", "Qwen/Qwen3-Embedding-0.6B")
+    )
+    logger.info(f"Cloud embeddings ready: {embeddings.model_name}")
+    logger.info("NOTE: If data/chroma_db was built with a different embedding model (e.g. BGE-M3), delete it and re-run scripts/ingest_data.py.")
+except Exception as e:
+    logger.error(f"Failed to initialize cloud embeddings: {e}")
+    logger.error("Set HF_TOKEN in your .env and verify network access to huggingface.co.")
+    sys.exit(1)
+
 # ----- Step 2.1: Vector Store (Persistent) -----
 logger.info("📂 Initializing Vector Store...")
 try:
     vector_store = VectorStoreManager(
         persist_directory="./data/chroma_db",
+        embeddings=embeddings,
+        model_name=os.getenv("EMBEDDING_MODEL", "Qwen/Qwen3-Embedding-0.6B"),
         reset_db=False
     )
     logger.info(f"✅ Vector Store initialized at: {vector_store.persist_directory}")
@@ -127,14 +143,14 @@ except Exception as e:
 # ----- Step 2.2: Instantiate Agents -----
 logger.info("🤖 Initializing Agents...")
 
-# Retriever: REAL (BGE-M3)
+# Retriever: REAL (semantic search over the cloud-embedded ChromaDB store)
 try:
     retriever = RetrieverAgent(
-        name="Retriever_BGE_M3",
+        name="Retriever_Cloud",
         vector_store=vector_store,
         default_top_k=10
     )
-    logger.info("✅ Retriever Agent initialized (BGE-M3).")
+    logger.info("Retriever Agent initialized (Cloud embeddings + ChromaDB).")
 except Exception as e:
     logger.error(f"❌ Failed to initialize Retriever: {e}")
     sys.exit(1)
@@ -152,15 +168,15 @@ except Exception as e:
     logger.error(f"❌ Failed to initialize Planner: {e}")
     sys.exit(1)
 
-# Reasoner: REAL (BGE-M3 for dedup + Cross-Encoder for rerank)
+# Reasoner: REAL (Cloud embeddings for dedup + Cross-Encoder for rerank)
 try:
     reasoner = ReasonerAgent(
-        name="Reasoner_BGE_CrossEncoder",
-        embedding_model_name=os.getenv("EMBEDDING_MODEL", "BAAI/bge-m3"),
+        name="Reasoner_Cloud_CrossEncoder",
+        embeddings=embeddings,
         cross_encoder_model_name=os.getenv("CROSS_ENCODER_MODEL", "cross-encoder/ms-marco-MiniLM-L-6-v2"),
         similarity_threshold=0.85
     )
-    logger.info("✅ Reasoner Agent initialized (BGE-M3 + Cross-Encoder).")
+    logger.info("Reasoner Agent initialized (Cloud embeddings + Cross-Encoder).")
 except Exception as e:
     logger.error(f"❌ Failed to initialize Reasoner: {e}")
     sys.exit(1)
@@ -284,9 +300,9 @@ async def root():
         "health_url": "/health",
         "version": "1.0.0",
         "features": [
-            "Retriever (BGE-M3)",
+            "Retriever (Qwen3-Embedding Cloud)",
             "Planner (Nemotron 3 Ultra)",
-            "Reasoner (BGE-M3 + Cross-Encoder)",
+            "Reasoner (Cloud Embeddings + Cross-Encoder)",
             "Answer (Gemma 2 2B - Local)",
             "Redis Cache",
             "Conversation Memory",

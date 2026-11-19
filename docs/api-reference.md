@@ -28,9 +28,9 @@ There is **no authentication** on the API - see the [Deployment](deployment.md) 
   "health_url": "/health",
   "version": "1.0.0",
   "features": [
-    "Retriever (BGE-M3)",
+    "Retriever (Qwen3-Embedding Cloud)",
     "Planner (Nemotron 3 Ultra)",
-    "Reasoner (BGE-M3 + Cross-Encoder)",
+    "Reasoner (Cloud Embeddings + Cross-Encoder)",
     "Answer (Gemma 2 2B - Local)",
     "Redis Cache",
     "Conversation Memory",
@@ -55,9 +55,9 @@ There is **no authentication** on the API - see the [Deployment](deployment.md) 
   "cache_stats": { "enabled": true },
   "memory_stats": { "sessions": 1, "total_messages": 4, "max_history": 10 },
   "agents": {
-    "retriever": "Retriever_BGE_M3",
+    "retriever": "Retriever_Cloud",
     "planner": "Planner_Nemotron3",
-    "reasoner": "Reasoner_BGE_CrossEncoder",
+    "reasoner": "Reasoner_Cloud_CrossEncoder",
     "answer": "Answer_Gemma2_Local"
   }
 }
@@ -114,7 +114,7 @@ Agent-level failures are returned with status 200 and `success: false` - check t
 
 ```json
 {
-  "agent_name": "Retriever_BGE_M3",
+  "agent_name": "Retriever_Cloud",
   "success": false,
   "data": null,
   "error": "Retrieval failed: ...",

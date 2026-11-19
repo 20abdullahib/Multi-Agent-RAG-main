@@ -12,7 +12,8 @@ logger = logging.getLogger(__name__)
 
 class RetrieverAgent(BaseAgent):
     """
-    The real Retriever Agent that uses semantic search (BGE-M3 embeddings).
+    The real Retriever Agent that uses semantic search (cloud embeddings
+    via the HuggingFace Inference API).
     Connects to ChromaDB to find the most relevant documents for the user's query.
     """
 

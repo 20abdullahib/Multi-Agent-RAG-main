@@ -97,7 +97,7 @@ Rules every agent follows:
 
 **Purpose:** turn a raw retrieval list into a small, diverse, precisely-ranked context.
 
-**Constructor:** `ReasonerAgent(name, embedding_model_name="BAAI/bge-m3", cross_encoder_model_name="cross-encoder/ms-marco-MiniLM-L-6-v2", similarity_threshold=0.85)`
+**Constructor:** `ReasonerAgent(name, embeddings=None, embedding_model_name="Qwen/Qwen3-Embedding-0.6B", cross_encoder_model_name="cross-encoder/ms-marco-MiniLM-L-6-v2", similarity_threshold=0.85)` - `embeddings` accepts a shared `HFInferenceEmbeddings` instance (cloud, HF Inference API)
 
 **Process (4 sub-steps):**
 
@@ -105,7 +105,7 @@ Rules every agent follows:
 2. **Deduplicate** (`_deduplicate_documents`, run in a worker thread):
    - Drop exact duplicates by ID.
    - Sort by score descending (higher-quality docs are preferred).
-   - Encode all texts with normalized embeddings (cosine-ready).
+   - Encode all texts with the cloud embeddings client (L2-normalized, cosine-ready; one API call per batch).
    - Greedy pass: keep a doc only if its cosine similarity to every already-kept doc is **<= 0.85**.
 3. **Re-rank** (`_rerank_documents`, worker thread):
    - Build `[query, doc.text]` pairs and score them with the cross-encoder.
@@ -116,7 +116,7 @@ Rules every agent follows:
 
 **Response metadata:** `initial_docs`, `filtered_to`, `deduped_to`, `final_docs` (count), `context_tokens`.
 
-**Edge cases:** no docs in shared context -> returns an empty `Context` with `success=True` (the Answer agent will then produce a not-found reply).
+**Edge cases:** no docs in shared context -> returns an empty `Context` with `success=True` (the Answer agent will then produce a not-found reply). Embedding API failures propagate after retries as `success=False`.
 
 ---
 

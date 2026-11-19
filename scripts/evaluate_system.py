@@ -6,6 +6,7 @@ Runs the pipeline on a test dataset and computes retrieval metrics.
 
 import sys
 import json
+import os
 import logging
 import asyncio
 from pathlib import Path
@@ -22,6 +23,7 @@ from src.agents.reasoner_agent import ReasonerAgent
 from src.agents.answer_agent_local import LocalAnswerAgent
 from src.models.schemas import Query
 from src.evaluation.metrics import RAGEvaluator
+from src.core.embeddings import HFInferenceEmbeddings
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
@@ -49,7 +51,7 @@ def ensure_dataset_exists(dataset_path: Path, num_queries: int = 10) -> bool:
     sample_queries = [
         {"query": "هوش مصنوعی چیست؟", "relevant_doc_ids": ["doc_1"]},
         {"query": "تفاوت یادگیری ماشین و یادگیری عمیق چیست؟", "relevant_doc_ids": ["doc_1"]},
-        {"query": "مدل BAAI/bge-m3 چیست؟", "relevant_doc_ids": ["doc_2"]},
+        {"query": "مدل Qwen/Qwen3-Embedding-0.6B چیست؟", "relevant_doc_ids": ["doc_2"]},
         {"query": "RAG چیست؟", "relevant_doc_ids": ["doc_5"]},
         {"query": "Chromadb چیست؟", "relevant_doc_ids": ["doc_4"]},
         {"query": "مدل‌های زبان بزرگ چه کاربردی دارند؟", "relevant_doc_ids": ["doc_3"]},
@@ -79,17 +81,25 @@ async def evaluate(limit: int = 10):
     """
     logger.info("🚀 Starting RAG System Evaluation...")
 
+    # ----- 0. Cloud Embeddings (HF Inference API) -----
+    logger.info("Initializing Cloud Embeddings (HF Inference API)...")
+    embeddings = HFInferenceEmbeddings(
+        model_name=os.getenv("EMBEDDING_MODEL", "Qwen/Qwen3-Embedding-0.6B")
+    )
+    logger.info(f"Cloud embeddings ready: {embeddings.model_name}")
+
     # ----- 1. Initialize Vector Store -----
     logger.info("Initializing Vector Store...")
     vector_store = VectorStoreManager(
         persist_directory="./data/chroma_db",
-        reset_db=False
+        embeddings=embeddings,
+        model_name=os.getenv("EMBEDDING_MODEL", "Qwen/Qwen3-Embedding-0.6B"),
     )
 
     # ----- 2. Initialize Agents -----
     logger.info("Initializing Agents...")
     retriever = RetrieverAgent(
-        name="Retriever_BGE_M3",
+        name="Retriever_Cloud",
         vector_store=vector_store,
         default_top_k=10
     )
@@ -101,8 +111,8 @@ async def evaluate(limit: int = 10):
     )
 
     reasoner = ReasonerAgent(
-        name="Reasoner_BGE_CrossEncoder",
-        embedding_model_name="BAAI/bge-m3",
+        name="Reasoner_Cloud_CrossEncoder",
+        embeddings=embeddings,
         cross_encoder_model_name="cross-encoder/ms-marco-MiniLM-L-6-v2",
         similarity_threshold=0.85
     )

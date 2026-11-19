@@ -56,8 +56,9 @@ See the step-by-step at the end of [agents.md](agents.md).
 
 ### Change the embedding model
 
-1. The Reasoner reads `EMBEDDING_MODEL`, but the `VectorStoreManager` uses its own constructor default (`BAAI/bge-m3`) that `main.py` does not wire to the env var - update `main.py` to pass `model_name=os.getenv("EMBEDDING_MODEL", "BAAI/bge-m3")` so retrieval and dedup stay consistent.
+1. Set `EMBEDDING_MODEL=<model-id>` - `main.py` now wires it to **both** the vector store and the Reasoner dedup (one shared `HFInferenceEmbeddings` client).
 2. Delete `./data/chroma_db` and re-run `scripts/ingest_data.py` (vectors from different models are incompatible).
+3. Verify the new model is served by the Inference provider (`hf-inference` primary, OpenAI-compatible DeepInfra router fallback).
 
 ### Activate the metadata filters
 
@@ -65,7 +66,7 @@ See the step-by-step at the end of [agents.md](agents.md).
 
 ### Fill in the placeholders
 
-`src/core/embeddings.py`, `src/core/reranker.py`, `src/memory/session.py`, `src/memory/long_term.py`, and the `Dockerfile` are empty on purpose - extract the embedding/reranking logic from `VectorStoreManager`/`ReasonerAgent`, add a Redis- or file-backed session/long-term memory, and containerize the app (see [Deployment](deployment.md)).
+`src/core/reranker.py`, `src/memory/session.py`, `src/memory/long_term.py`, and the `Dockerfile` are empty on purpose (`src/core/embeddings.py` now hosts `HFInferenceEmbeddings`) - extract the reranking logic from `ReasonerAgent`, add a Redis- or file-backed session/long-term memory, and containerize the app (see [Deployment](deployment.md)).
 
 ---
 
@@ -87,6 +88,7 @@ See the step-by-step at the end of [agents.md](agents.md).
 13. **Redis `clear()` uses `KEYS`.** Acceptable for small deployments; prefer `SCAN` under load.
 14. **No API authentication.** The service has no auth, CORS, or rate limiting - do not expose it publicly without adding them.
 15. **4-bit quantization is a no-op on CPU.** `bitsandbytes` 4-bit targets CUDA; on CPU the code logs a warning and falls back to full precision (`USE_4BIT=True` is harmless but ineffective).
+16. **Embeddings are a hard cloud dependency.** Retrieval and dedup embeddings call the HuggingFace Inference API (`Qwen/Qwen3-Embedding-0.6B`): missing `HF_TOKEN`, network issues, or rate limits (HTTP 429) fail the request. The client batches (16 texts), retries with exponential backoff, and permanently falls back to the OpenAI-compatible router endpoint if `InferenceClient` fails. After changing `EMBEDDING_MODEL`, rebuild the index (delete `data/chroma_db`, re-ingest).
 
 ## Security Checklist
 

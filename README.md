@@ -47,7 +47,7 @@ Complete, up-to-date documentation for every module lives in the [docs/](docs/) 
                                              ▼
                            ┌─────────────────────────────────────┐
                            │         RETRIEVER AGENT             │
-                           │    (Semantic Search - BGE-M3)       │
+                           │    (Semantic Search - Qwen3-Embedding Cloud)       │
                            │                                     │
                            │  Vector Database (ChromaDB)         │
                            │        ────────► Top-K Documents   │
@@ -65,7 +65,7 @@ Complete, up-to-date documentation for every module lives in the [docs/](docs/) 
                                              ▼
                            ┌─────────────────────────────────────┐
                            │          REASONER AGENT             │
-                           │    (BGE-M3 + Cross-Encoder)         │
+                           │    (Cloud Embeddings + Cross-Encoder)         │
                            │                                     │
                            │  ┌─────────────────────────────┐   │
                            │  │ 1. Filter (keep N docs)    │   │
@@ -102,9 +102,9 @@ Complete, up-to-date documentation for every module lives in the [docs/](docs/) 
 
 | Agent | Model | Responsibility |
 |-------|-------|----------------|
-| **Retriever** | BAAI/bge-m3 | Semantic search over vector database |
+| **Retriever** | Qwen/Qwen3-Embedding-0.6B (cloud) | Semantic search over vector database |
 | **Planner** | Nemotron 3 Ultra (FREE) | Decides optimal number of documents |
-| **Reasoner** | BGE-M3 + Cross-Encoder | Deduplicates, reranks, merges context |
+| **Reasoner** | Cloud Embeddings + Cross-Encoder | Deduplicates, reranks, merges context |
 | **Answer** | Gemma 2 2B (Local) | Generates final Persian/English response |
 
 ### 🚀 Advanced Features
@@ -124,7 +124,7 @@ Complete, up-to-date documentation for every module lives in the [docs/](docs/) 
 |-----------|------------|
 | **Web Framework** | FastAPI + Uvicorn |
 | **LLM Orchestration** | LangChain |
-| **Embedding Model** | BAAI/bge-m3 (Sentence-Transformers) |
+| **Embedding Model** | Qwen/Qwen3-Embedding-0.6B (Sentence-Transformers) |
 | **Reranker** | cross-encoder/ms-marco-MiniLM-L-6-v2 |
 | **Answer Model** | google/gemma-2-2b-it (4-bit quantized) |
 | **Planner Model** | nvidia/nemotron-3-ultra-550b-a55b:free (via OpenRouter) |
@@ -182,7 +182,7 @@ MAX_TOKENS=512
 USE_4BIT=True
 
 # Embedding Models
-EMBEDDING_MODEL=BAAI/bge-m3
+EMBEDDING_MODEL=Qwen/Qwen3-Embedding-0.6B
 CROSS_ENCODER_MODEL=cross-encoder/ms-marco-MiniLM-L-6-v2
 
 # Memory
@@ -340,7 +340,7 @@ Open a Pull Request
 Distributed under the MIT License. See LICENSE for more information.
 
 🙏 Acknowledgements
-BAAI/bge-m3 - Embedding model
+Qwen/Qwen3-Embedding-0.6B - Embedding model (via HF Inference API)
 
 Google Gemma 2 - Answer model
 
