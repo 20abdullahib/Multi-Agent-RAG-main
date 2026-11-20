@@ -1,7 +1,7 @@
 # src/models/schemas.py
 from typing import Optional, List, Dict, Any
 from datetime import datetime
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 # ---------- Input Layer (Phase 1) ----------
 class Query(BaseModel):
@@ -120,3 +120,46 @@ class AgentResponse(BaseModel):
         default_factory=dict,
         description="Extra info like processing time, token usage, or decision_source"
     )
+
+
+# ---------- Embedding Layer (cloud embeddings via HF Inference) ----------
+class EmbedRequest(BaseModel):
+    """
+    Request body for POST /v1/embed.
+    Provide either `text` (single) or `texts` (batch).
+    """
+    text: Optional[str] = Field(
+        default=None,
+        max_length=20000,
+        description="A single sentence, paragraph, or document to embed."
+    )
+    texts: Optional[List[str]] = Field(
+        default=None,
+        description="Optional batch of texts to embed in one call."
+    )
+
+    @model_validator(mode="after")
+    def _require_input(self) -> "EmbedRequest":
+        if not self.text and not self.texts:
+            raise ValueError("Provide 'text' or 'texts'.")
+        if self.texts is not None:
+            if len(self.texts) == 0:
+                raise ValueError("'texts' must not be empty.")
+            if any((not t) or (not t.strip()) for t in self.texts):
+                raise ValueError("'texts' must not contain empty strings.")
+        return self
+
+
+class EmbedResponse(BaseModel):
+    """Response body for POST /v1/embed."""
+    model: str = Field(..., description="Cloud embedding model ID (HF Inference).")
+    provider: str = Field(default="hf-inference", description="Inference provider.")
+    dimensions: int = Field(..., description="Vector dimensionality (e.g. 1024).")
+    count: int = Field(..., description="Number of embeddings returned.")
+    normalized: bool = Field(default=True, description="Vectors are L2-normalized.")
+    latency_ms: int = Field(default=0, description="End-to-end latency in milliseconds.")
+    embeddings: List[List[float]] = Field(
+        default_factory=list,
+        description="The embedding vectors (one per input text)."
+    )
+

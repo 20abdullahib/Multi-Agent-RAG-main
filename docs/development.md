@@ -70,6 +70,13 @@ See the step-by-step at the end of [agents.md](agents.md).
 
 ---
 
+## Frontend (Web Console)
+
+- Location: `frontend/` - vanilla HTML + CSS + JS, **no build step**, no frameworks.
+- Served by `main.py` via `app.mount("/", StaticFiles(directory=..., html=True))`, registered **after** all API routes so `/v1/*` and `/health` keep priority.
+- Same-origin API calls (no CORS needed): `/v1/embed`, `/v1/chat`, `/health`, `/v1/embed/info`.
+- To extend: edit `index.html` / `styles.css` / `app.js` and refresh the browser - no rebuild.
+
 ## Known Issues and Gotchas
 
 1. **Committed API key.** The checked-in `.env` contains a real OpenRouter key. Rotate it at OpenRouter, generate a fresh one, and keep it only in a local (gitignored) `.env`. Never paste real keys into docs, chats, or commits.

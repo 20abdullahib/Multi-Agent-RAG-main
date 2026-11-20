@@ -3,7 +3,9 @@ import os
 import sys
 import logging
 import uvicorn
+from pathlib import Path
 from fastapi import FastAPI
+from fastapi.staticfiles import StaticFiles
 from dotenv import load_dotenv
 
 # Print startup message
@@ -89,7 +91,7 @@ except Exception as e:
 # ----- Import API Routes -----
 print("📦 Importing API routes...")
 try:
-    from src.api.routes import router as rag_router, set_orchestrator
+    from src.api.routes import router as rag_router, set_orchestrator, set_embeddings
 
     print("✅ API routes imported.")
 except Exception as e:
@@ -246,6 +248,14 @@ except Exception as e:
     logger.error(f"❌ Failed to inject orchestrator: {e}")
     sys.exit(1)
 
+# ----- Step 2.6: Inject the embeddings client into the API routes -----
+try:
+    set_embeddings(embeddings)
+    logger.info("Embeddings client injected into API routes.")
+except Exception as e:
+    logger.error(f"Failed to inject embeddings: {e}")
+    sys.exit(1)
+
 # ----------------------------------------------------------------------
 # 3. Register API Routes
 # ----------------------------------------------------------------------
@@ -287,29 +297,18 @@ async def health_check():
 
 
 # ----------------------------------------------------------------------
-# 5. Root Endpoint (Optional welcome message)
+# 5. Frontend (static web console served at "/")
 # ----------------------------------------------------------------------
-@app.get("/")
-async def root():
-    """
-    Root endpoint with basic information and links to documentation.
-    """
-    return {
-        "message": "Welcome to the Multi-Agent RAG System!",
-        "docs_url": "/docs",
-        "health_url": "/health",
-        "version": "1.0.0",
-        "features": [
-            "Retriever (Qwen3-Embedding Cloud)",
-            "Planner (Nemotron 3 Ultra)",
-            "Reasoner (Cloud Embeddings + Cross-Encoder)",
-            "Answer (Gemma 2 2B - Local)",
-            "Redis Cache",
-            "Conversation Memory",
-            "SSE Streaming",
-            "Evaluation Framework"
-        ]
-    }
+logger.info("Mounting frontend web console...")
+try:
+    _frontend_dir = Path(__file__).parent / "frontend"
+    if _frontend_dir.exists():
+        app.mount("/", StaticFiles(directory=str(_frontend_dir), html=True), name="frontend")
+        logger.info(f"Frontend mounted at / (dir: {_frontend_dir})")
+    else:
+        logger.warning(f"Frontend folder not found: {_frontend_dir} - skipping mount")
+except Exception as e:
+    logger.error(f"Failed to mount frontend: {e}")
 
 
 # ----------------------------------------------------------------------

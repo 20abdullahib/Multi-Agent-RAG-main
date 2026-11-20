@@ -138,8 +138,9 @@ Startup sequence (all steps are logged):
 2. Initializes the persistent `VectorStoreManager` and logs the document count.
 3. Initializes the shared cloud embeddings client (HF Inference API), then instantiates the four agents: Retriever (ChromaDB search), Planner (Nemotron via OpenRouter), Reasoner (cloud embeddings + cross-encoder), Answer (Gemma 2 local). The first run downloads the Gemma and cross-encoder weights.
 4. Connects Redis (auto-disables on failure) and creates the in-process conversation memory.
-5. Builds the `GatewayOrchestrator` and injects it into the API routes.
-6. Serves with Uvicorn on `http://0.0.0.0:8000` (reload disabled).
+5. Builds the `GatewayOrchestrator` and injects it (plus the shared embeddings client) into the API routes.
+6. Mounts the web console from `frontend/` at `/` (embeddings tester, chat, system tabs).
+7. Serves with Uvicorn on `http://0.0.0.0:8000` (reload disabled).
 
 If any **core** component fails to initialize, startup aborts with `sys.exit(1)`. Cache/memory failures are non-fatal by design.
 
@@ -158,6 +159,7 @@ curl -X POST http://localhost:8000/v1/chat \
 The system is tuned for **Persian answers** (the answer prompt instructs the model to reply in Persian/Farsi), but it also handles English queries and documents.
 
 Interactive Swagger UI: <http://localhost:8000/docs>
+Web console: <http://localhost:8000/> - the **Embeddings** tab is a live tester for the cloud embedding model (vector preview + cosine-similarity compare).
 
 ## 10. Next Steps
 

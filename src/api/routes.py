@@ -4,18 +4,32 @@ API routes for the Multi-Agent RAG system.
 Includes standard chat endpoint and SSE streaming endpoint.
 """
 
-from typing import Optional
+import logging
+import time
+from typing import Optional, List
 from fastapi import APIRouter, HTTPException, status
 
-from src.models.schemas import Query, AgentResponse
+from src.models.schemas import Query, AgentResponse, EmbedRequest, EmbedResponse
 from src.core.orchestrator import GatewayOrchestrator
 from src.api.streaming import create_sse_stream
+from src.core.embeddings import HFInferenceEmbeddings
+
+logger = logging.getLogger(__name__)
 
 # Create router with versioned prefix
 router = APIRouter(prefix="/v1", tags=["RAG Pipeline"])
 
 # Global orchestrator instance (set in main.py)
 _orchestrator: Optional[GatewayOrchestrator] = None
+
+# Global embeddings client (set in main.py)
+_embeddings: Optional[HFInferenceEmbeddings] = None
+
+
+def set_embeddings(emb: HFInferenceEmbeddings) -> None:
+    """Dependency injection: set the shared cloud embeddings client (called once at startup)."""
+    global _embeddings
+    _embeddings = emb
 
 
 def set_orchestrator(orch: GatewayOrchestrator) -> None:
@@ -130,3 +144,64 @@ async def health_check():
         "orchestrator_initialized": _orchestrator is not None,
         "cache_enabled": _orchestrator.cache.enabled if _orchestrator else False,
     }
+
+
+# ----------------------------------------------------------------------
+# Embeddings (cloud model via HF Inference) - used by the web console
+# ----------------------------------------------------------------------
+@router.get("/embed/info")
+async def embed_info():
+    """Embedding model info (lightweight probe used by the web console)."""
+    return {
+        "ready": _embeddings is not None,
+        "model": _embeddings.model_name if _embeddings else None,
+        "provider": _embeddings.provider if _embeddings else None,
+        "normalized": True,
+    }
+
+
+@router.post(
+    "/embed",
+    response_model=EmbedResponse,
+    summary="Generate embeddings for a text or a batch of texts",
+)
+async def embed_endpoint(payload: EmbedRequest) -> EmbedResponse:
+    """
+    Generate embeddings for one text (`text`) or several (`texts`).
+
+    Uses the shared cloud embeddings client (Qwen/Qwen3-Embedding-0.6B via
+    the HuggingFace Inference API). Vectors are L2-normalized.
+    """
+    if _embeddings is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Embeddings client is not initialized. Please restart the server.",
+        )
+
+    texts: List[str] = []
+    if payload.text is not None:
+        texts.append(payload.text)
+    if payload.texts:
+        texts.extend(payload.texts)
+
+    started = time.perf_counter()
+    try:
+        vectors = _embeddings.embed_documents(texts)
+    except Exception as e:
+        logger.exception("Embedding endpoint failed")
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Embedding failed: {e}",
+        )
+    latency_ms = int((time.perf_counter() - started) * 1000)
+
+    dimensions = len(vectors[0]) if vectors else 0
+    return EmbedResponse(
+        model=_embeddings.model_name,
+        provider=_embeddings.provider,
+        dimensions=dimensions,
+        count=len(vectors),
+        normalized=True,
+        latency_ms=latency_ms,
+        embeddings=vectors,
+    )

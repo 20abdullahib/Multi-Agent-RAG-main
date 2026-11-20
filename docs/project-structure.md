@@ -18,6 +18,11 @@ Multi-Agent-RAG/
 |-- test_openrouter.py               # Misnamed: actually defines PersianPhiAnswerAgent,
 |                                    #   an experimental alternative answer agent (not wired into main.py)
 |
+|-- frontend/                        # Web console (vanilla HTML/CSS/JS, no build step)
+|   |-- index.html                   # Tabs: Embeddings / Chat / System
+|   |-- styles.css                   # Dark theme styling
+|   `-- app.js                       # Fetch calls, vector canvas, cosine similarity
+|
 |-- src/
 |   |-- __init__.py
 |   |
@@ -92,7 +97,8 @@ main.py
   |     |-- src.agents.*           (4 agents + BaseAgent contract)
 |     |-- src.cache.redis_client.RedisCache
 |     `-- src.memory.conversation_memory.ConversationMemory
-  |-- src.api.routes (router + set_orchestrator)
+  |-- src.api.routes (router + set_orchestrator + set_embeddings)
+  |-- frontend/       (static web console mounted at "/")
   `-- src.models.schemas           (shared contracts everywhere)
 
 scripts/*  ->  sys.path.append(root)  ->  reuse src.* directly

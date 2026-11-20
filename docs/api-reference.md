@@ -11,33 +11,66 @@ There is **no authentication** on the API - see the [Deployment](deployment.md) 
 
 | Method | Path | Purpose |
 |--------|------|---------|
-| `GET` | `/` | Welcome message + feature list |
+| `GET` | `/` | Web console (embeddings tester, chat, system) |
 | `GET` | `/health` | Full system status (DB, agents, cache, memory) |
+| `POST` | `/v1/embed` | Generate embeddings for a text or a batch |
+| `GET` | `/v1/embed/info` | Embedding model info (web console probe) |
 | `POST` | `/v1/chat` | Run the full RAG pipeline, JSON response |
 | `POST` | `/v1/chat/stream` | Run the pipeline, stream the answer via SSE |
 | `GET` | `/v1/health` | Lightweight API-level health probe |
 
 ---
 
-## GET /
+## Web Console (GET /)
+
+`http://localhost:8000/` serves a built-in web console (vanilla HTML/CSS/JS in `frontend/`, mounted via `StaticFiles` in `main.py`):
+
+- **Embeddings tab** - type any sentence/paragraph and generate its embedding: model, provider, dimensions, latency, L2 norm, a canvas visualization of the first 64 dimensions, cosine-similarity compare for two texts, and copy-JSON
+- **Chat tab** - quick test of the full RAG pipeline (`POST /v1/chat`)
+- **System tab** - `/health`, `/v1/embed/info`, and the endpoint list
+
+The old JSON welcome payload was removed; machine-readable info lives in `/health` and `/v1/embed/info`.
+
+## POST /v1/embed
+
+Generates embeddings with the cloud model (`Qwen/Qwen3-Embedding-0.6B` via HF Inference). Supports a single text or a batch.
+
+Request:
+
+```json
+{ "text": "Today is a sunny day and I will get some ice cream." }
+```
+
+or batch:
+
+```json
+{ "texts": ["first text", "second text"] }
+```
+
+Response (200):
 
 ```json
 {
-  "message": "Welcome to the Multi-Agent RAG System!",
-  "docs_url": "/docs",
-  "health_url": "/health",
-  "version": "1.0.0",
-  "features": [
-    "Retriever (Qwen3-Embedding Cloud)",
-    "Planner (Nemotron 3 Ultra)",
-    "Reasoner (Cloud Embeddings + Cross-Encoder)",
-    "Answer (Gemma 2 2B - Local)",
-    "Redis Cache",
-    "Conversation Memory",
-    "SSE Streaming",
-    "Evaluation Framework"
-  ]
+  "model": "Qwen/Qwen3-Embedding-0.6B",
+  "provider": "hf-inference",
+  "dimensions": 1024,
+  "count": 1,
+  "normalized": true,
+  "latency_ms": 412,
+  "embeddings": [[0.0123, -0.0456, "... 1024 floats"]]
 }
+```
+
+```bash
+curl -X POST http://localhost:8000/v1/embed \
+  -H "Content-Type: application/json" \
+  -d '{"text": "What is RAG?"}'
+```
+
+## GET /v1/embed/info
+
+```json
+{ "ready": true, "model": "Qwen/Qwen3-Embedding-0.6B", "provider": "hf-inference", "normalized": true }
 ```
 
 ## GET /health
@@ -170,6 +203,7 @@ curl -N -X POST http://localhost:8000/v1/chat/stream \
 |--------|------|
 | `503 Service Unavailable` | `detail: "Gateway orchestrator is not initialized..."` - the routes were registered but startup injection failed |
 | `422 Unprocessable Entity` | Request body does not match the `Query` schema (missing `user_id`, `session_id`, or `text`) |
+| `502 Bad Gateway` | `/v1/embed`: the HF Inference call failed after retries (network, 401, or 429) |
 | `200` with `success=false` | Pipeline/agent-level errors (see above) |
 
 ---

@@ -51,6 +51,7 @@ python scripts/ingest_data.py
 python main.py
 # Swagger UI  -> http://localhost:8000/docs
 # Health check -> http://localhost:8000/health
+# Web console -> http://localhost:8000/  (embeddings tester, chat, system)
 ```
 
 > The first run downloads the Gemma 2 weights (~1.5 GB). Embeddings run in the cloud via the HuggingFace Inference API (requires ``HF_TOKEN``).
@@ -70,6 +71,7 @@ python main.py
 | Redis response cache (per-user, TTL 3600 s, normalized keys) | `src/cache/redis_client.py` |
 | In-process conversation memory (last 10 turns per session) | `src/memory/conversation_memory.py` |
 | REST + SSE streaming API (versioned under `/v1`) | `src/api/routes.py`, `src/api/streaming.py` |
+| Web console (embeddings tester, chat, system status) | `frontend/`, served at `/` by FastAPI StaticFiles |
 | Retrieval evaluation (Precision@5, Recall@5, MRR, Hit Rate) | `src/evaluation/metrics.py`, `scripts/` |
 | Graceful degradation (cache, memory, planner LLM, and answer model can all fail without crashing the API) | `main.py`, orchestrator |
 
@@ -89,6 +91,7 @@ python main.py
 | Cache | Redis 7 (`redis-py`), optional |
 | Config / validation | Pydantic v2, pydantic-settings, python-dotenv |
 | Tests | pytest (unit tests for the data schemas) |
+| Web console | Vanilla HTML/CSS/JS (no build step), served by FastAPI |
 
 The full dependency freeze lives in `requirements.txt` (saved as UTF-16 - pip reads it correctly; see the [Development Guide](development.md) for details).
 

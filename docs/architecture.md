@@ -65,6 +65,7 @@ The system is a **sequential four-agent pipeline** wrapped by a gateway orchestr
 | SSE utilities | `src/api/streaming.py` | Wraps an async generator into `text/event-stream` |
 | Schemas | `src/models/schemas.py` | `Query`, `Document`, `Context`, `MemoryEntry`, `PlanOutput`, `AgentResponse` |
 | Evaluator | `src/evaluation/metrics.py` | Precision@k / Recall@k / MRR / Hit Rate |
+| Web console | `frontend/` | Static SPA at `/`: embeddings tester, chat, system status |
 
 ## 3. Request Lifecycle (step by step)
 
