@@ -8,7 +8,7 @@ from sentence_transformers import CrossEncoder
 
 from src.agents.base import BaseAgent
 from src.models.schemas import Query, AgentResponse, Document, Context
-from src.core.embeddings import HFInferenceEmbeddings
+from src.core.embeddings import NVIDIAEmbeddings
 
 logger = logging.getLogger(__name__)
 
@@ -27,8 +27,8 @@ class ReasonerAgent(BaseAgent):
     def __init__(
             self,
             name: str,
-            embeddings: Optional[HFInferenceEmbeddings] = None,
-            embedding_model_name: str = "Qwen/Qwen3-Embedding-0.6B",
+            embeddings: Optional[NVIDIAEmbeddings] = None,
+            embedding_model_name: str = "nvidia/nemotron-3.5-embed-8b",
             cross_encoder_model_name: str = "cross-encoder/ms-marco-MiniLM-L-6-v2",
             similarity_threshold: float = 0.85,
     ):
@@ -37,7 +37,7 @@ class ReasonerAgent(BaseAgent):
 
         Args:
             name: Agent name.
-            embeddings: Optional shared HFInferenceEmbeddings instance (cloud).
+            embeddings: Optional shared NVIDIAEmbeddings instance (cloud).
             embedding_model_name: Cloud model ID used when embeddings is not injected.
             cross_encoder_model_name: Model used for re-ranking query-document pairs.
             similarity_threshold: Cosine similarity threshold for dedup (docs above this are considered duplicates).
@@ -46,9 +46,9 @@ class ReasonerAgent(BaseAgent):
 
         self.similarity_threshold = similarity_threshold
 
-        # Cloud embeddings for deduplication (HuggingFace Inference API)
+        # Cloud embeddings for deduplication (NVIDIA API)
         if embeddings is None:
-            embeddings = HFInferenceEmbeddings(model_name=embedding_model_name)
+            embeddings = NVIDIAEmbeddings(model_name=embedding_model_name)
         self.embeddings = embeddings
         logger.info(f"Cloud embeddings ready for dedup: {self.embeddings.model_name}.")
 

@@ -12,7 +12,7 @@ from fastapi import APIRouter, HTTPException, status
 from src.models.schemas import Query, AgentResponse, EmbedRequest, EmbedResponse
 from src.core.orchestrator import GatewayOrchestrator
 from src.api.streaming import create_sse_stream
-from src.core.embeddings import HFInferenceEmbeddings
+from src.core.embeddings import NVIDIAEmbeddings
 
 logger = logging.getLogger(__name__)
 
@@ -23,10 +23,10 @@ router = APIRouter(prefix="/v1", tags=["RAG Pipeline"])
 _orchestrator: Optional[GatewayOrchestrator] = None
 
 # Global embeddings client (set in main.py)
-_embeddings: Optional[HFInferenceEmbeddings] = None
+_embeddings: Optional[NVIDIAEmbeddings] = None
 
 
-def set_embeddings(emb: HFInferenceEmbeddings) -> None:
+def set_embeddings(emb: NVIDIAEmbeddings) -> None:
     """Dependency injection: set the shared cloud embeddings client (called once at startup)."""
     global _embeddings
     _embeddings = emb
@@ -169,8 +169,8 @@ async def embed_endpoint(payload: EmbedRequest) -> EmbedResponse:
     """
     Generate embeddings for one text (`text`) or several (`texts`).
 
-    Uses the shared cloud embeddings client (Qwen/Qwen3-Embedding-0.6B via
-    the HuggingFace Inference API). Vectors are L2-normalized.
+    Uses the shared cloud embeddings client (nvidia/nemotron-3.5-embed-8b via
+    the NVIDIA API). Vectors are L2-normalized.
     """
     if _embeddings is None:
         raise HTTPException(

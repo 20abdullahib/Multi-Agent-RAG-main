@@ -23,7 +23,7 @@ from src.agents.reasoner_agent import ReasonerAgent
 from src.agents.answer_agent_local import LocalAnswerAgent
 from src.models.schemas import Query
 from src.evaluation.metrics import RAGEvaluator
-from src.core.embeddings import HFInferenceEmbeddings
+from src.core.embeddings import NVIDIAEmbeddings
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
@@ -51,7 +51,7 @@ def ensure_dataset_exists(dataset_path: Path, num_queries: int = 10) -> bool:
     sample_queries = [
         {"query": "هوش مصنوعی چیست؟", "relevant_doc_ids": ["doc_1"]},
         {"query": "تفاوت یادگیری ماشین و یادگیری عمیق چیست؟", "relevant_doc_ids": ["doc_1"]},
-        {"query": "مدل Qwen/Qwen3-Embedding-0.6B چیست؟", "relevant_doc_ids": ["doc_2"]},
+        {"query": "مدل nvidia/nemotron-3.5-embed-8b چیست؟", "relevant_doc_ids": ["doc_2"]},
         {"query": "RAG چیست؟", "relevant_doc_ids": ["doc_5"]},
         {"query": "Chromadb چیست؟", "relevant_doc_ids": ["doc_4"]},
         {"query": "مدل‌های زبان بزرگ چه کاربردی دارند؟", "relevant_doc_ids": ["doc_3"]},
@@ -81,10 +81,12 @@ async def evaluate(limit: int = 10):
     """
     logger.info("🚀 Starting RAG System Evaluation...")
 
-    # ----- 0. Cloud Embeddings (HF Inference API) -----
-    logger.info("Initializing Cloud Embeddings (HF Inference API)...")
-    embeddings = HFInferenceEmbeddings(
-        model_name=os.getenv("EMBEDDING_MODEL", "Qwen/Qwen3-Embedding-0.6B")
+    # ----- 0. Cloud Embeddings (NVIDIA API) -----
+    logger.info("Initializing Cloud Embeddings (NVIDIA API)...")
+    embeddings = NVIDIAEmbeddings(
+        model_name=os.getenv("EMBEDDING_MODEL", "nvidia/nemotron-3.5-embed-8b"),
+        api_key=os.getenv("NVIDIA_API_KEY"),
+        base_url=os.getenv("NVIDIA_BASE_URL", "https://integrate.api.nvidia.com/v1"),
     )
     logger.info(f"Cloud embeddings ready: {embeddings.model_name}")
 
@@ -93,7 +95,7 @@ async def evaluate(limit: int = 10):
     vector_store = VectorStoreManager(
         persist_directory="./data/chroma_db",
         embeddings=embeddings,
-        model_name=os.getenv("EMBEDDING_MODEL", "Qwen/Qwen3-Embedding-0.6B"),
+        model_name=os.getenv("EMBEDDING_MODEL", "nvidia/nemotron-3.5-embed-8b"),
     )
 
     # ----- 2. Initialize Agents -----

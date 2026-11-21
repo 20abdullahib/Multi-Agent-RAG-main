@@ -96,7 +96,7 @@ Notes:
 - [ ] **TLS** - terminate at a reverse proxy (nginx/Traefik/Caddy) in front of Uvicorn.
 - [ ] **CORS + rate limiting** - the pipeline is CPU-heavy; protect `/v1/chat*`.
 - [ ] **Redis hardening** - set a password (`--requirepass`), enable AOF/RDB persistence, keep the volume.
-- [ ] **Secrets** - inject `OPENROUTER_API_KEY` / `HF_TOKEN` via the orchestrator's secret manager, never bake them into images.
+- [ ] **Secrets** - inject `OPENROUTER_API_KEY` / `NVIDIA_API_KEY` via the orchestrator's secret manager, never bake them into images.
 - [ ] **Statefulness** - conversation memory is in-process; run a single worker or externalize memory to Redis (see `src/memory/long_term.py`).
 - [ ] **Health checks** - wire `/health` into container/orchestrator healthchecks.
 - [ ] **Observability** - ship structured logs; consider adding request IDs and latency metrics per agent stage.

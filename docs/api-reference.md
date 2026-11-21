@@ -33,7 +33,7 @@ The old JSON welcome payload was removed; machine-readable info lives in `/healt
 
 ## POST /v1/embed
 
-Generates embeddings with the cloud model (`Qwen/Qwen3-Embedding-0.6B` via HF Inference). Supports a single text or a batch.
+Generates embeddings with the cloud model (`nvidia/nemotron-3.5-embed-8b` via the NVIDIA API). Supports a single text or a batch (sent as sequential requests).
 
 Request:
 
@@ -51,13 +51,13 @@ Response (200):
 
 ```json
 {
-  "model": "Qwen/Qwen3-Embedding-0.6B",
-  "provider": "hf-inference",
-  "dimensions": 1024,
+  "model": "nvidia/nemotron-3.5-embed-8b",
+  "provider": "nvidia",
+  "dimensions": 4096,
   "count": 1,
   "normalized": true,
   "latency_ms": 412,
-  "embeddings": [[0.0123, -0.0456, "... 1024 floats"]]
+  "embeddings": [[0.0123, -0.0456, "... 4096 floats"]]
 }
 ```
 
@@ -70,7 +70,7 @@ curl -X POST http://localhost:8000/v1/embed \
 ## GET /v1/embed/info
 
 ```json
-{ "ready": true, "model": "Qwen/Qwen3-Embedding-0.6B", "provider": "hf-inference", "normalized": true }
+{ "ready": true, "model": "nvidia/nemotron-3.5-embed-8b", "provider": "nvidia", "normalized": true }
 ```
 
 ## GET /health
@@ -203,7 +203,7 @@ curl -N -X POST http://localhost:8000/v1/chat/stream \
 |--------|------|
 | `503 Service Unavailable` | `detail: "Gateway orchestrator is not initialized..."` - the routes were registered but startup injection failed |
 | `422 Unprocessable Entity` | Request body does not match the `Query` schema (missing `user_id`, `session_id`, or `text`) |
-| `502 Bad Gateway` | `/v1/embed`: the HF Inference call failed after retries (network, 401, or 429) |
+| `502 Bad Gateway` | `/v1/embed`: the NVIDIA API call failed after retries (network, 401, or 429) |
 | `200` with `success=false` | Pipeline/agent-level errors (see above) |
 
 ---

@@ -14,7 +14,7 @@ This guide walks you from a fresh clone to a running Multi-Agent RAG API.
 | Disk | ~2.5 GB for Python packages + the local answer model (Gemma 2 2B ~1.5 GB; embeddings run in the cloud) |
 | Redis | Optional - only needed for response caching (Docker or native install) |
 | OpenRouter API key | Optional - enables LLM-based planning on the free tier. Without it the Planner silently falls back to rule-based logic |
-| HuggingFace account | **Required** - `HF_TOKEN` for the cloud embedding API; plus accept the Gemma 2 license (gated) for the local answer model |
+| NVIDIA API key | **Required** - `NVIDIA_API_KEY` for the cloud embedding API (`integrate.api.nvidia.com`). The local Gemma answer model downloads from HuggingFace once (gated - accept the license, see step 6) |
 
 ---
 
@@ -76,11 +76,12 @@ TEMPERATURE=0.3
 MAX_TOKENS=512
 USE_4BIT=True
 
-# HuggingFace Inference API (cloud embeddings - REQUIRED)
-HF_TOKEN=hf_xxxxxxxxxxxxxxxxxxxx
+# NVIDIA (cloud embeddings - REQUIRED)
+NVIDIA_API_KEY=nvapi-xxxxxxxxxxxxxxxxxxxx
+NVIDIA_BASE_URL=https://integrate.api.nvidia.com/v1
 
 # Embedding models
-EMBEDDING_MODEL=Qwen/Qwen3-Embedding-0.6B
+EMBEDDING_MODEL=nvidia/nemotron-3.5-embed-8b
 CROSS_ENCODER_MODEL=cross-encoder/ms-marco-MiniLM-L-6-v2
 
 # Memory
@@ -106,9 +107,9 @@ Option B - native Redis: install and run `redis-server`, then make sure `REDIS_U
 
 Option C - skip Redis entirely: set `CACHE_ENABLED=False` (or just ignore the startup warning).
 
-## 6. HuggingFace Token and Gemma 2 Access
+## 6. Gemma 2 Access (First Download Only)
 
-Cloud embeddings call the HuggingFace Inference API and **require `HF_TOKEN`** (free account). Additionally, `google/gemma-2-2b-it` is a gated model:
+Embeddings no longer use HuggingFace (they run on the NVIDIA API). The local answer model `google/gemma-2-2b-it` still downloads from HuggingFace once and is a gated model:
 
 1. Log in at huggingface.co, open the model page, and accept Google's license.
 2. Create an access token and authenticate, e.g. `huggingface-cli login`, or set the `HF_TOKEN` environment variable.
@@ -136,7 +137,7 @@ Startup sequence (all steps are logged):
 
 1. Loads `.env` and configures logging.
 2. Initializes the persistent `VectorStoreManager` and logs the document count.
-3. Initializes the shared cloud embeddings client (HF Inference API), then instantiates the four agents: Retriever (ChromaDB search), Planner (Nemotron via OpenRouter), Reasoner (cloud embeddings + cross-encoder), Answer (Gemma 2 local). The first run downloads the Gemma and cross-encoder weights.
+3. Initializes the shared cloud embeddings client (NVIDIA API), then instantiates the four agents: Retriever (ChromaDB search), Planner (Nemotron via OpenRouter), Reasoner (NVIDIA embeddings + cross-encoder), Answer (Gemma 2 local). The first run downloads the Gemma and cross-encoder weights.
 4. Connects Redis (auto-disables on failure) and creates the in-process conversation memory.
 5. Builds the `GatewayOrchestrator` and injects it (plus the shared embeddings client) into the API routes.
 6. Mounts the web console from `frontend/` at `/` (embeddings tester, chat, system tabs).
@@ -175,9 +176,9 @@ Web console: <http://localhost:8000/> - the **Embeddings** tab is a live tester 
 |---------|-------------|
 | `Redis connection failed ... Cache disabled` warning at startup | Redis is not running or `REDIS_URL` is wrong. Remember the 6379 vs 6381 sample mismatch. The API still works without cache. |
 | 401/403 when downloading Gemma 2 | Gated model - accept the license on HuggingFace and provide a token (`huggingface-cli login` or `HF_TOKEN`). |
-| Embedding requests fail with 401/403 | Missing/invalid `HF_TOKEN` - create a token at huggingface.co/settings/tokens and set it in `.env`. |
-| Embedding requests fail with 429 | HuggingFace Inference rate limit - the client retries with backoff; lower request volume or use a PRO token. |
-| `Embedding failed after N attempts` | No network access to huggingface.co (proxy/firewall) or the provider is temporarily down. |
+| Embedding requests fail with 401 | Missing/invalid `NVIDIA_API_KEY` - create a key at build.nvidia.com and set it in `.env`. |
+| Embedding requests fail with 429 | NVIDIA API rate limit - the client retries with backoff; lower request volume or upgrade your NVIDIA account. |
+| `Embedding failed after N attempts` | No network access to integrate.api.nvidia.com (proxy/firewall) or the service is temporarily down. |
 | Logs say `Planner: Using rule-based logic (LLM unavailable)` | Missing/invalid `OPENROUTER_API_KEY`, or the free model is temporarily unavailable. The pipeline continues with heuristics. |
 | First request is very slow | Models are downloading (several GB). Subsequent requests are faster; CPU inference adds a few seconds per answer. |
 | 4-bit quantization warning on CPU | `bitsandbytes` 4-bit mainly targets CUDA. On CPU-only machines the code detects the failure and **falls back to a full-precision load** - this is expected. |

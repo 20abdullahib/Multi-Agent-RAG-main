@@ -97,7 +97,7 @@ Rules every agent follows:
 
 **Purpose:** turn a raw retrieval list into a small, diverse, precisely-ranked context.
 
-**Constructor:** `ReasonerAgent(name, embeddings=None, embedding_model_name="Qwen/Qwen3-Embedding-0.6B", cross_encoder_model_name="cross-encoder/ms-marco-MiniLM-L-6-v2", similarity_threshold=0.85)` - `embeddings` accepts a shared `HFInferenceEmbeddings` instance (cloud, HF Inference API)
+**Constructor:** `ReasonerAgent(name, embeddings=None, embedding_model_name="nvidia/nemotron-3.5-embed-8b", cross_encoder_model_name="cross-encoder/ms-marco-MiniLM-L-6-v2", similarity_threshold=0.85)` - `embeddings` accepts a shared `NVIDIAEmbeddings` instance (cloud, NVIDIA API)
 
 **Process (4 sub-steps):**
 

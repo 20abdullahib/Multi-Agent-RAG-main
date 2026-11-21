@@ -6,7 +6,7 @@ from typing import List, Dict, Any, Optional
 
 import chromadb
 from chromadb.config import Settings as ChromaSettings
-from src.core.embeddings import HFInferenceEmbeddings
+from src.core.embeddings import NVIDIAEmbeddings
 from langchain_chroma import Chroma
 from langchain_core.documents import Document as LCDocument
 
@@ -18,8 +18,8 @@ logger = logging.getLogger(__name__)
 class VectorStoreManager:
     """
     Manages the vector database using LangChain's Chroma wrapper.
-    Uses Qwen/Qwen3-Embedding-0.6B (dimension 1024) via the HuggingFace
-    Inference API (cloud). Vectors are L2-normalized client-side.
+    Uses nvidia/nemotron-3.5-embed-8b via the NVIDIA API (cloud).
+    Vectors are L2-normalized client-side.
 
     This implementation supports PERSISTENT storage:
     - By default (reset_db=False), it reuses the existing database.
@@ -29,18 +29,18 @@ class VectorStoreManager:
     def __init__(
             self,
             persist_directory: str = "./data/chroma_db",
-            model_name: str = "Qwen/Qwen3-Embedding-0.6B",
+            model_name: str = "nvidia/nemotron-3.5-embed-8b",
             collection_name: str = "rag_documents",
             reset_db: bool = False,
-            embeddings: Optional[HFInferenceEmbeddings] = None
+            embeddings: Optional[NVIDIAEmbeddings] = None
     ):
         """
         Initialize the vector store manager.
 
         Args:
             persist_directory: Directory to persist ChromaDB data (FIXED path).
-            model_name: Cloud embedding model ID (HF Inference API).
-            embeddings: Optional pre-built HFInferenceEmbeddings to share.
+            model_name: Cloud embedding model ID (NVIDIA API).
+            embeddings: Optional pre-built NVIDIAEmbeddings to share.
             collection_name: Name of the Chroma collection.
             reset_db: If True, deletes the existing database on init. Default is False.
         """
@@ -58,9 +58,9 @@ class VectorStoreManager:
         logger.info(f"Using persistent database path: {self.persist_directory}")
 
         # ----- Load Embedding Model -----
-        logger.info(f"Initializing cloud embeddings: {model_name} (HF Inference API)...")
+        logger.info(f"Initializing cloud embeddings: {model_name} (NVIDIA API)...")
         if embeddings is None:
-            embeddings = HFInferenceEmbeddings(model_name=model_name)
+            embeddings = NVIDIAEmbeddings(model_name=model_name)
         self.embeddings = embeddings
         logger.info(f"Cloud embeddings ready: {self.embeddings.model_name}.")
 

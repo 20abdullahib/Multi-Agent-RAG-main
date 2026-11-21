@@ -48,7 +48,7 @@ Multi-Agent-RAG/
 |   |   |-- __init__.py
 |   |   |-- orchestrator.py          # GatewayOrchestrator: cache -> memory -> 4 stages -> memory -> cache
 |   |   |-- vector_store.py          # VectorStoreManager: persistent ChromaDB + cloud embeddings
-|   |   |-- embeddings.py            # HFInferenceEmbeddings: cloud embeddings (HF Inference API)
+|   |   |-- embeddings.py            # NVIDIAEmbeddings: cloud embeddings (NVIDIA API)
 |   |   `-- reranker.py              # (EMPTY - reserved)
 |   |
 |   |-- evaluation/
@@ -92,7 +92,7 @@ Multi-Agent-RAG/
 ```
 main.py
   |-- src.core.vector_store.VectorStoreManager
-  |-- src.core.embeddings.HFInferenceEmbeddings
+  |-- src.core.embeddings.NVIDIAEmbeddings
   |-- src.core.orchestrator.GatewayOrchestrator
   |     |-- src.agents.*           (4 agents + BaseAgent contract)
 |     |-- src.cache.redis_client.RedisCache

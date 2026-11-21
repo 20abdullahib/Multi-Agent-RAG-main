@@ -122,7 +122,7 @@ class AgentResponse(BaseModel):
     )
 
 
-# ---------- Embedding Layer (cloud embeddings via HF Inference) ----------
+# ---------- Embedding Layer (cloud embeddings via NVIDIA API) ----------
 class EmbedRequest(BaseModel):
     """
     Request body for POST /v1/embed.
@@ -152,8 +152,8 @@ class EmbedRequest(BaseModel):
 
 class EmbedResponse(BaseModel):
     """Response body for POST /v1/embed."""
-    model: str = Field(..., description="Cloud embedding model ID (HF Inference).")
-    provider: str = Field(default="hf-inference", description="Inference provider.")
+    model: str = Field(..., description="Cloud embedding model ID (NVIDIA API).")
+    provider: str = Field(default="nvidia", description="Inference provider.")
     dimensions: int = Field(..., description="Vector dimensionality (e.g. 1024).")
     count: int = Field(..., description="Number of embeddings returned.")
     normalized: bool = Field(default=True, description="Vectors are L2-normalized.")

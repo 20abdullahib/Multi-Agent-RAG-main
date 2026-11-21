@@ -56,9 +56,9 @@ See the step-by-step at the end of [agents.md](agents.md).
 
 ### Change the embedding model
 
-1. Set `EMBEDDING_MODEL=<model-id>` - `main.py` now wires it to **both** the vector store and the Reasoner dedup (one shared `HFInferenceEmbeddings` client).
+1. Set `EMBEDDING_MODEL=<model-id>` - `main.py` now wires it to **both** the vector store and the Reasoner dedup (one shared `NVIDIAEmbeddings` client).
 2. Delete `./data/chroma_db` and re-run `scripts/ingest_data.py` (vectors from different models are incompatible).
-3. Verify the new model is served by the Inference provider (`hf-inference` primary, OpenAI-compatible DeepInfra router fallback).
+3. Verify the new model is available on the NVIDIA API endpoint (`integrate.api.nvidia.com`).
 
 ### Activate the metadata filters
 
@@ -66,7 +66,7 @@ See the step-by-step at the end of [agents.md](agents.md).
 
 ### Fill in the placeholders
 
-`src/core/reranker.py`, `src/memory/session.py`, `src/memory/long_term.py`, and the `Dockerfile` are empty on purpose (`src/core/embeddings.py` now hosts `HFInferenceEmbeddings`) - extract the reranking logic from `ReasonerAgent`, add a Redis- or file-backed session/long-term memory, and containerize the app (see [Deployment](deployment.md)).
+`src/core/reranker.py`, `src/memory/session.py`, `src/memory/long_term.py`, and the `Dockerfile` are empty on purpose (`src/core/embeddings.py` now hosts `NVIDIAEmbeddings`) - extract the reranking logic from `ReasonerAgent`, add a Redis- or file-backed session/long-term memory, and containerize the app (see [Deployment](deployment.md)).
 
 ---
 
@@ -95,7 +95,7 @@ See the step-by-step at the end of [agents.md](agents.md).
 13. **Redis `clear()` uses `KEYS`.** Acceptable for small deployments; prefer `SCAN` under load.
 14. **No API authentication.** The service has no auth, CORS, or rate limiting - do not expose it publicly without adding them.
 15. **4-bit quantization is a no-op on CPU.** `bitsandbytes` 4-bit targets CUDA; on CPU the code logs a warning and falls back to full precision (`USE_4BIT=True` is harmless but ineffective).
-16. **Embeddings are a hard cloud dependency.** Retrieval and dedup embeddings call the HuggingFace Inference API (`Qwen/Qwen3-Embedding-0.6B`): missing `HF_TOKEN`, network issues, or rate limits (HTTP 429) fail the request. The client batches (16 texts), retries with exponential backoff, and permanently falls back to the OpenAI-compatible router endpoint if `InferenceClient` fails. After changing `EMBEDDING_MODEL`, rebuild the index (delete `data/chroma_db`, re-ingest).
+16. **Embeddings are a hard cloud dependency.** Retrieval and dedup embeddings call the NVIDIA API (`nvidia/nemotron-3.5-embed-8b` at `integrate.api.nvidia.com`): missing `NVIDIA_API_KEY`, network issues, or rate limits (HTTP 429) fail the request. The client sends one text per request (the endpoint rejects multi-text batches with HTTP 422), retries with exponential backoff, uses `input_type=query` for searches / `passage` for documents, and L2-normalizes vectors client-side. After changing `EMBEDDING_MODEL`, rebuild the index (delete `data/chroma_db`, re-ingest).
 
 ## Security Checklist
 

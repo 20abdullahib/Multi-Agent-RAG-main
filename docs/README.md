@@ -4,9 +4,9 @@ Welcome to the official documentation for the **Multi-Agent RAG System**: a prod
 
 Four specialized agents cooperate on every request:
 
-1. **Retriever** - semantic search over ChromaDB using `Qwen/Qwen3-Embedding-0.6B` served by the HuggingFace Inference API (1024-dim, multilingual, cloud)
+1. **Retriever** - semantic search over ChromaDB using `nvidia/nemotron-3.5-embed-8b` served by the NVIDIA API (4096-dim, multilingual, cloud)
 2. **Planner** - decides the minimum number of documents needed (NVIDIA Nemotron 3 Ultra via OpenRouter, with a rule-based fallback)
-3. **Reasoner** - filters, deduplicates, and re-ranks documents (cloud embeddings + `ms-marco-MiniLM-L-6-v2` cross-encoder)
+3. **Reasoner** - filters, deduplicates, and re-ranks documents (NVIDIA cloud embeddings + `ms-marco-MiniLM-L-6-v2` cross-encoder)
 4. **Answer** - generates the final response locally with `google/gemma-2-2b-it`
 
 The system ships with Redis response caching, in-process conversation memory, Server-Sent Events (SSE) streaming, and a retrieval evaluation framework (Precision@k, Recall@k, MRR, Hit Rate).
@@ -54,7 +54,7 @@ python main.py
 # Web console -> http://localhost:8000/  (embeddings tester, chat, system)
 ```
 
-> The first run downloads the Gemma 2 weights (~1.5 GB). Embeddings run in the cloud via the HuggingFace Inference API (requires ``HF_TOKEN``).
+> The first run downloads the Gemma 2 weights (~1.5 GB). Embeddings run in the cloud via the NVIDIA API (requires `NVIDIA_API_KEY`).
 > See [Getting Started](getting-started.md) for the complete walkthrough and troubleshooting.
 
 ---
@@ -84,7 +84,7 @@ python main.py
 | API framework | FastAPI + Uvicorn (host `0.0.0.0`, port `8000`) |
 | LLM orchestration | LangChain (`ChatOpenAI` pointed at the OpenRouter endpoint) |
 | Vector database | ChromaDB 1.5.9, persistent client, telemetry disabled |
-| Embeddings | `Qwen/Qwen3-Embedding-0.6B` via the HuggingFace Inference API (cloud) |
+| Embeddings | `nvidia/nemotron-3.5-embed-8b` via the NVIDIA API (cloud) |
 | Re-ranking | `cross-encoder/ms-marco-MiniLM-L-6-v2` |
 | Answer LLM | `google/gemma-2-2b-it` (HuggingFace `transformers`, runs locally) |
 | Planner LLM | `nvidia/nemotron-3-ultra-550b-a55b:free` (OpenRouter free tier) |

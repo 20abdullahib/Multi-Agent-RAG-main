@@ -1,17 +1,26 @@
 """
-Cloud-based embedding generation via the HuggingFace Inference API.
+Cloud-based embedding generation via the NVIDIA API (OpenAI-compatible).
 
-Replaces the previous local embedding stack (BAAI/bge-m3 via
-sentence-transformers / langchain-huggingface).
+Replaces the previous local embedding stack (BAAI/bge-m3) and the earlier
+HuggingFace Inference implementation. No HuggingFace dependencies are used.
 
-Primary path : huggingface_hub.InferenceClient (provider: "hf-inference")
-               client.feature_extraction(text, model="Qwen/Qwen3-Embedding-0.6B")
-Fallback path: OpenAI-compatible embeddings endpoint on the HF router
-               (https://router.huggingface.co/deepinfra/v1/openai/embeddings)
+Endpoint : https://integrate.api.nvidia.com/v1 (OpenAI-compatible)
+Model    : nvidia/nemotron-3.5-embed-8b
+Auth     : NVIDIA_API_KEY environment variable (or explicit api_key)
 
-All returned vectors are L2-normalized client-side so that
-cosine similarity == dot product, matching the behavior of the previous
-normalized BGE-M3 embeddings (score = 1 - distance, dedup threshold 0.85).
+Call shape:
+    client.embeddings.create(
+        input=["..."],
+        model="nvidia/nemotron-3.5-embed-8b",
+        encoding_format="float",
+        extra_body={"modality": ["text"], "input_type": "query", "truncate": "END"},
+    )
+
+Notes:
+- `embed_query` uses input_type="query" (for search queries).
+- `embed_documents` uses input_type="passage" (for documents/passages).
+- All returned vectors are L2-normalized client-side so that
+  cosine similarity == dot product.
 """
 
 import os
@@ -21,24 +30,26 @@ from typing import List, Optional
 
 import numpy as np
 from langchain_core.embeddings import Embeddings
+from openai import OpenAI
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_EMBEDDING_MODEL = "Qwen/Qwen3-Embedding-0.6B"
-DEFAULT_PROVIDER = "hf-inference"
-DEFAULT_ROUTER_URL = "https://router.huggingface.co/deepinfra/v1/openai/embeddings"
+DEFAULT_EMBEDDING_MODEL = "nvidia/nemotron-3.5-embed-8b"
+DEFAULT_BASE_URL = "https://integrate.api.nvidia.com/v1"
+DEFAULT_PROVIDER = "nvidia"
 
 
-class HFInferenceEmbeddings(Embeddings):
+class NVIDIAEmbeddings(Embeddings):
     """
-    LangChain-compatible embeddings backed by the HuggingFace Inference API.
+    LangChain-compatible embeddings backed by the NVIDIA API
+    (OpenAI-compatible embeddings endpoint).
 
     Notes:
     - `embed_query` / `embed_documents` are synchronous (network I/O).
       Inside async pipelines, call them from worker threads
       (`asyncio.to_thread`) like the Retriever and Reasoner agents do.
-    - Requires an API key: pass `api_key` or set the `HF_TOKEN`
-      (or `HUGGINGFACEHUB_API_TOKEN`) environment variable.
+    - Requires an API key: pass `api_key` or set the `NVIDIA_API_KEY`
+      environment variable.
     - Vectors are L2-normalized before being returned.
     """
 
@@ -47,114 +58,107 @@ class HFInferenceEmbeddings(Embeddings):
         model_name: str = DEFAULT_EMBEDDING_MODEL,
         provider: str = DEFAULT_PROVIDER,
         api_key: Optional[str] = None,
-        router_url: str = DEFAULT_ROUTER_URL,
-        batch_size: int = 16,
+        base_url: str = DEFAULT_BASE_URL,
         max_retries: int = 3,
         retry_backoff_seconds: float = 1.5,
         timeout: float = 30.0,
+        truncate: str = "END",
+        query_input_type: str = "query",
+        passage_input_type: str = "passage",
     ):
         """
         Args:
-            model_name: Cloud embedding model ID (default: Qwen/Qwen3-Embedding-0.6B).
-            provider: HuggingFace Inference provider (default: "hf-inference").
-            api_key: HuggingFace token. Falls back to HF_TOKEN env var.
-            router_url: OpenAI-compatible embeddings endpoint used as fallback.
-            batch_size: Number of texts per embed_documents request.
+            model_name: NVIDIA embedding model ID (default: nvidia/nemotron-3.5-embed-8b).
+            provider: Label reported in metadata/API responses (default: "nvidia").
+            api_key: NVIDIA API key. Falls back to the NVIDIA_API_KEY env var.
+            base_url: NVIDIA OpenAI-compatible endpoint.
             max_retries: Retry attempts per batch before raising.
             retry_backoff_seconds: Base backoff (exponential: 1x, 2x, 4x, ...).
             timeout: Per-request timeout in seconds.
+            truncate: How to handle inputs above the model context ("END" or "NONE").
+            query_input_type: extra_body input_type used by embed_query.
+            passage_input_type: extra_body input_type used by embed_documents.
         """
         self.model_name = model_name
         self.provider = provider
-        self.router_url = router_url
-        self.batch_size = max(1, batch_size)
+        self.base_url = base_url
         self.max_retries = max(1, max_retries)
         self.retry_backoff_seconds = retry_backoff_seconds
         self.timeout = timeout
+        self.truncate = truncate
+        self.query_input_type = query_input_type
+        self.passage_input_type = passage_input_type
 
-        # Resolve the API key: explicit arg -> HF_TOKEN -> HUGGINGFACEHUB_API_TOKEN
-        self.api_key = (
-            api_key
-            or os.getenv("HF_TOKEN")
-            or os.getenv("HUGGINGFACEHUB_API_TOKEN")
-        )
+        # Resolve the API key: explicit arg -> NVIDIA_API_KEY env var
+        self.api_key = api_key or os.getenv("NVIDIA_API_KEY")
         if not self.api_key:
             raise ValueError(
-                "HFInferenceEmbeddings requires a HuggingFace API key. "
-                "Set HF_TOKEN in your .env file or environment."
+                "NVIDIAEmbeddings requires an NVIDIA API key. "
+                "Set NVIDIA_API_KEY in your .env file or environment."
             )
 
-        # Primary client (huggingface_hub InferenceClient)
-        self._client = None
-        try:
-            from huggingface_hub import InferenceClient
-
-            self._client = InferenceClient(
-                provider=self.provider,
-                api_key=self.api_key,
-                timeout=self.timeout,
-            )
-            logger.info(
-                "HFInferenceEmbeddings: InferenceClient ready (model=%s, provider=%s).",
-                self.model_name,
-                self.provider,
-            )
-        except Exception as e:
-            # InferenceClient unavailable -> the requests-based fallback will be used
-            logger.warning(
-                "HFInferenceEmbeddings: InferenceClient unavailable (%s). "
-                "Will use the requests fallback endpoint.",
-                e,
-            )
-            self._client = None
+        # OpenAI-compatible client pointed at the NVIDIA endpoint
+        self._client = OpenAI(
+            api_key=self.api_key,
+            base_url=self.base_url,
+            timeout=self.timeout,
+        )
+        logger.info(
+            "NVIDIAEmbeddings: client ready (model=%s, base_url=%s).",
+            self.model_name,
+            self.base_url,
+        )
 
     # ------------------------------------------------------------------
     # LangChain Embeddings interface
     # ------------------------------------------------------------------
     def embed_query(self, text: str) -> List[float]:
-        """Embed a single query text; returns an L2-normalized vector."""
-        return self._embed_batch([text])[0]
+        """Embed a single query text (input_type="query"); L2-normalized."""
+        return self._embed_batch([text], self.query_input_type)[0]
 
     def embed_documents(self, texts: List[str]) -> List[List[float]]:
-        """Embed a list of texts in batches; returns L2-normalized vectors."""
+        """Embed a list of texts (input_type="passage"); L2-normalized.
+
+        Sends one request per text: the NVIDIA endpoint rejects multi-text
+        batches with HTTP 422 (content-safety screening), so requests are
+        issued sequentially per input.
+        """
         if not texts:
             return []
         vectors: List[List[float]] = []
-        for i in range(0, len(texts), self.batch_size):
-            chunk = [t if isinstance(t, str) else str(t) for t in texts[i : i + self.batch_size]]
-            vectors.extend(self._embed_batch(chunk))
+        for t in texts:
+            vectors.extend(
+                self._embed_batch([t if isinstance(t, str) else str(t)], self.passage_input_type)
+            )
         return vectors
 
     # ------------------------------------------------------------------
     # Internals
     # ------------------------------------------------------------------
-    def _embed_batch(self, texts: List[str]) -> List[List[float]]:
-        """Embed one batch with retries; switches to the fallback endpoint
-        permanently if the InferenceClient path fails."""
+    def _embed_batch(self, texts: List[str], input_type: str) -> List[List[float]]:
+        """Embed one batch with retries and exponential backoff."""
         last_error: Optional[Exception] = None
 
         for attempt in range(1, self.max_retries + 1):
-            # ----- Primary path: InferenceClient (feature_extraction) -----
-            if self._client is not None:
-                try:
-                    result = self._client.feature_extraction(texts, model=self.model_name)
-                    return self._normalize(result)
-                except Exception as client_err:
-                    logger.warning(
-                        "HFInferenceEmbeddings: InferenceClient call failed (%s). "
-                        "Switching to the requests fallback endpoint.",
-                        client_err,
-                    )
-                    self._client = None  # permanent switch to fallback
-
-            # ----- Fallback path: OpenAI-compatible embeddings endpoint -----
             try:
-                return self._embed_batch_requests(texts)
+                response = self._client.embeddings.create(
+                    input=texts,
+                    model=self.model_name,
+                    encoding_format="float",
+                    extra_body={
+                        "modality": ["text"],
+                        "input_type": input_type,
+                        "truncate": self.truncate,
+                    },
+                )
+                # OpenAI-compatible shape: {"data": [{"index": 0, "embedding": [...]}, ...]}
+                ordered = sorted(response.data, key=lambda item: getattr(item, "index", 0))
+                return self._normalize([item.embedding for item in ordered])
             except Exception as e:
                 last_error = e
                 wait = self.retry_backoff_seconds * (2 ** (attempt - 1))
                 logger.warning(
-                    "HFInferenceEmbeddings: embedding request failed "
+                    "NVIDIAEmbeddings: embedding request failed "
                     "(attempt %s/%s): %s. Retrying in %.1fs...",
                     attempt,
                     self.max_retries,
@@ -166,33 +170,6 @@ class HFInferenceEmbeddings(Embeddings):
         raise RuntimeError(
             f"Embedding failed after {self.max_retries} attempts: {last_error}"
         )
-
-    def _embed_batch_requests(self, texts: List[str]) -> List[List[float]]:
-        """Call the OpenAI-compatible embeddings endpoint on the HF router.
-
-        Request : {"model": <id>, "input": ["...", ...]}
-        Response: {"data": [{"index": 0, "embedding": [...]}, ...]}
-        """
-        import requests
-
-        response = requests.post(
-            self.router_url,
-            headers={"Authorization": f"Bearer {self.api_key}"},
-            json={"model": self.model_name, "input": texts},
-            timeout=self.timeout,
-        )
-        response.raise_for_status()
-        payload = response.json()
-
-        data = payload.get("data", [])
-        if len(data) != len(texts):
-            raise RuntimeError(
-                f"Unexpected embeddings response size: got {len(data)}, "
-                f"expected {len(texts)}"
-            )
-
-        ordered = sorted(data, key=lambda item: item.get("index", 0))
-        return self._normalize([item["embedding"] for item in ordered])
 
     def _normalize(self, embeddings) -> List[List[float]]:
         """L2-normalize 1-D or 2-D arrays and return lists of floats."""

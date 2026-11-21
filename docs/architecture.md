@@ -26,7 +26,7 @@ The system is a **sequential four-agent pipeline** wrapped by a gateway orchestr
              |                                                       |
              |  +-----------+   +-----------+   +-----------+        |
              |  | RETRIEVER |-->|  PLANNER  |-->| REASONER  |        |
-             |  | Qwen3 emb |   | Nemotron  |   | Cloud emb |        |
+             |  | NVIDIA    |   | Nemotron  |   | NVIDIA    |        |
              |  | ChromaDB  |   | OpenRouter|   | X-Encoder |        |
              |  | top-10    |   | how many  |   | dedup ->  |        |
              |  | docs      |   | docs?     |   | rerank -> |        |
@@ -58,7 +58,7 @@ The system is a **sequential four-agent pipeline** wrapped by a gateway orchestr
 | `ReasonerAgent` | `src/agents/reasoner_agent.py` | Filters to N docs, deduplicates semantically, re-ranks with a cross-encoder, merges context |
 | `LocalAnswerAgent` | `src/agents/answer_agent_local.py` | Generates the final answer locally with Gemma 2 2B |
 | `VectorStoreManager` | `src/core/vector_store.py` | Persistent ChromaDB wrapper (add/search/count) |
-| `HFInferenceEmbeddings` | `src/core/embeddings.py` | Cloud embedding client (HF Inference API) shared by retrieval and dedup |
+| `NVIDIAEmbeddings` | `src/core/embeddings.py` | Cloud embedding client (NVIDIA API) shared by retrieval and dedup |
 | `RedisCache` | `src/cache/redis_client.py` | Query -> response cache with per-user keys and TTL |
 | `ConversationMemory` | `src/memory/conversation_memory.py` | Per-session chat history (in-process) |
 | API routes | `src/api/routes.py` | `/v1/chat`, `/v1/chat/stream` (SSE), `/v1/health` |
@@ -160,7 +160,7 @@ Every stage returns the same envelope, `AgentResponse`, so the orchestrator can 
 ## 7. Concurrency Model
 
 - FastAPI + Uvicorn: a single async event loop.
-- Blocking stages are offloaded with `asyncio.to_thread`: embedding + vector search (Retriever), dedup embeddings + rerank (Reasoner). Embedding calls are now network I/O against the HF Inference API.
+- Blocking stages are offloaded with `asyncio.to_thread`: embedding + vector search (Retriever), dedup embeddings + rerank (Reasoner). Embedding calls are now network I/O against the NVIDIA API.
 - The Answer agent currently calls the HF `pipeline(...)` **synchronously**, which blocks the event loop for the duration of generation (see [Development Guide](development.md), known issue 11).
 - Conversation memory is plain in-process state (no locks); safe under Uvicorn's default single worker.
 
@@ -172,7 +172,7 @@ Every stage returns the same envelope, `AgentResponse`, so the orchestrator can 
 | Planner decides doc count | Saves answer tokens and reduces noise | Extra network hop (mitigated by free model + fallback) |
 | Rule-based planner fallback | Zero-cost availability | Less nuanced doc-count decisions |
 | Two-stage ranking (embedding + cross-encoder) | Cross-encoders are far more accurate on (query, doc) pairs | Extra CPU latency per doc |
-| Cloud embeddings (HF Inference API) | No ~2.3 GB local model; shared client; fast startup | Retrieval/dedup depend on network + HF rate limits |
+| Cloud embeddings (NVIDIA API) | No local embedding model; shared client; fast startup | Retrieval/dedup depend on network + NVIDIA rate limits |
 | Local answer model (Gemma 2 2B) | Privacy, zero API cost, good Persian support | Slower on CPU; gated download; fallback path needed |
 | Cache keyed on raw (normalized) query text per user | Simple, high hit rate for repeated questions | No semantic similarity matching; memory context not part of the key |
 | Memory prepended to the query text | Simple way to give retrieval conversational awareness | Enriched text can dilute the embedding signal |

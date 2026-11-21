@@ -31,12 +31,12 @@ The pipeline entry point. Constructed in `main.py` with all four agents plus the
 
 LangChain `Chroma` wrapper around a persistent ChromaDB client.
 
-**Constructor:** `VectorStoreManager(persist_directory="./data/chroma_db", model_name="Qwen/Qwen3-Embedding-0.6B", collection_name="rag_documents", reset_db=False)`
+**Constructor:** `VectorStoreManager(persist_directory="./data/chroma_db", model_name="nvidia/nemotron-3.5-embed-8b", collection_name="rag_documents", reset_db=False)`
 
 **Internals:**
 
 - `reset_db=True` deletes the directory (`shutil.rmtree`) before opening - destructive.
-- Embeddings via `HFInferenceEmbeddings` (`src/core/embeddings.py`): cloud calls to the HuggingFace Inference API (`Qwen/Qwen3-Embedding-0.6B`, provider `hf-inference`), L2-normalized client-side (1024-dim). Requires `HF_TOKEN`.
+- Embeddings via `NVIDIAEmbeddings` (`src/core/embeddings.py`): cloud calls to the NVIDIA API (`nvidia/nemotron-3.5-embed-8b` at `https://integrate.api.nvidia.com/v1`), L2-normalized client-side (4096-dim). Requires `NVIDIA_API_KEY`.
 - `chromadb.PersistentClient` with `anonymized_telemetry=False`; data survives restarts.
 - `db_path` property kept for backward compatibility (returns `persist_directory`).
 
@@ -92,7 +92,7 @@ Previous conversation:
 
 | File | Intended purpose |
 |------|------------------|
-| `src/core/embeddings.py` | **Implemented:** `HFInferenceEmbeddings` - cloud embeddings via the HF Inference API (InferenceClient primary, OpenAI-compatible router fallback) |
+| `src/core/embeddings.py` | **Implemented:** `NVIDIAEmbeddings` - cloud embeddings via the NVIDIA API (OpenAI-compatible `embeddings.create`) |
 | `src/core/reranker.py` | Standalone re-ranker (currently inside `ReasonerAgent`) |
 | `src/memory/session.py` | Session-scoped memory backend |
 | `src/memory/long_term.py` | Long-term memory (e.g. summaries per user) |

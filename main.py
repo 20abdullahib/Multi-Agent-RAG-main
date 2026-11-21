@@ -27,7 +27,7 @@ print("📦 Importing core components...")
 try:
     from src.core.vector_store import VectorStoreManager
     from src.core.orchestrator import GatewayOrchestrator
-    from src.core.embeddings import HFInferenceEmbeddings
+    from src.core.embeddings import NVIDIAEmbeddings
 
     print("✅ Core components imported.")
 except Exception as e:
@@ -104,7 +104,7 @@ except Exception as e:
 print("🏗️  Creating FastAPI application...")
 app = FastAPI(
     title="Multi-Agent RAG System",
-    description="Professional RAG with Retriever (Qwen3-Embedding via HF Inference), Planner (Nemotron 3 Ultra), Reasoner (CloudEmbed+CrossEncoder), Answer (Gemma 2 2B - Local)",
+    description="Professional RAG with Retriever (NVIDIA nemotron-3.5-embed via NVIDIA API), Planner (Nemotron 3 Ultra), Reasoner (CloudEmbed+CrossEncoder), Answer (Gemma 2 2B - Local)",
     version="1.0.0"
 )
 logger.info("✅ FastAPI application created.")
@@ -114,17 +114,19 @@ logger.info("✅ FastAPI application created.")
 # ----------------------------------------------------------------------
 logger.info("🚀 Initializing Multi-Agent RAG Pipeline...")
 
-# ----- Step 2.0: Cloud Embeddings (HuggingFace Inference API) -----
-logger.info("Initializing Cloud Embeddings (HuggingFace Inference API)...")
+# ----- Step 2.0: Cloud Embeddings (NVIDIA API) -----
+logger.info("Initializing Cloud Embeddings (NVIDIA API)...")
 try:
-    embeddings = HFInferenceEmbeddings(
-        model_name=os.getenv("EMBEDDING_MODEL", "Qwen/Qwen3-Embedding-0.6B")
+    embeddings = NVIDIAEmbeddings(
+        model_name=os.getenv("EMBEDDING_MODEL", "nvidia/nemotron-3.5-embed-8b"),
+        api_key=os.getenv("NVIDIA_API_KEY"),
+        base_url=os.getenv("NVIDIA_BASE_URL", "https://integrate.api.nvidia.com/v1"),
     )
     logger.info(f"Cloud embeddings ready: {embeddings.model_name}")
     logger.info("NOTE: If data/chroma_db was built with a different embedding model (e.g. BGE-M3), delete it and re-run scripts/ingest_data.py.")
 except Exception as e:
     logger.error(f"Failed to initialize cloud embeddings: {e}")
-    logger.error("Set HF_TOKEN in your .env and verify network access to huggingface.co.")
+    logger.error("Set NVIDIA_API_KEY in your .env and verify network access to integrate.api.nvidia.com.")
     sys.exit(1)
 
 # ----- Step 2.1: Vector Store (Persistent) -----
@@ -133,7 +135,7 @@ try:
     vector_store = VectorStoreManager(
         persist_directory="./data/chroma_db",
         embeddings=embeddings,
-        model_name=os.getenv("EMBEDDING_MODEL", "Qwen/Qwen3-Embedding-0.6B"),
+        model_name=os.getenv("EMBEDDING_MODEL", "nvidia/nemotron-3.5-embed-8b"),
         reset_db=False
     )
     logger.info(f"✅ Vector Store initialized at: {vector_store.persist_directory}")
