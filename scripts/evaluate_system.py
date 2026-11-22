@@ -20,7 +20,7 @@ from src.core.orchestrator import GatewayOrchestrator
 from src.agents.retriever_agent import RetrieverAgent
 from src.agents.planner_agent import PlannerAgent
 from src.agents.reasoner_agent import ReasonerAgent
-from src.agents.answer_agent_local import LocalAnswerAgent
+from src.agents.answer_agent_nvidia import NVIDIAAnswerAgent
 from src.models.schemas import Query
 from src.evaluation.metrics import RAGEvaluator
 from src.core.embeddings import NVIDIAEmbeddings
@@ -119,13 +119,14 @@ async def evaluate(limit: int = 10):
         similarity_threshold=0.85
     )
 
-    answer = LocalAnswerAgent(
-        name="Answer_Gemma2_Local",
-        model_name="google/gemma-2-2b-it",
-        device="cpu",
-        temperature=0.3,
-        max_new_tokens=256,
-        use_4bit_quantization=True
+    answer = NVIDIAAnswerAgent(
+        name="Answer_NVIDIA_Mistral",
+        model_name=os.getenv("ANSWER_MODEL", "mistralai/mistral-large-4-1t-a52b"),
+        api_key=os.getenv("NVIDIA_LLM_API_KEY"),
+        base_url=os.getenv("NVIDIA_BASE_URL", "https://integrate.api.nvidia.com/v1"),
+        temperature=0.5,
+        max_tokens=4096,
+        reasoning_effort="high"
     )
 
     orchestrator = GatewayOrchestrator(

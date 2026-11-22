@@ -12,12 +12,8 @@ Multi-Agent-RAG/
 |-- requirements.txt                 # Full dependency freeze (UTF-16 encoded; pip reads the BOM)
 |-- Dockerfile                       # (EMPTY - placeholder; no app image yet)
 |-- docker-compose.yml               # redis:7-alpine on 6379, named volume redis_data, restart policy
-|-- .env                             # Local config incl. OpenRouter key (NEVER commit real keys)
+|-- .env                             # Local config incl. NVIDIA API keys (NEVER commit real keys)
 |-- .gitignore                       # Python, IDE, env, data, model caches (UTF-16 encoded)
-|-- test_gemma_local.py              # Manual smoke test for local Gemma 2 2B (pipeline + AutoModel fallback)
-|-- test_openrouter.py               # Misnamed: actually defines PersianPhiAnswerAgent,
-|                                    #   an experimental alternative answer agent (not wired into main.py)
-|
 |-- frontend/                        # Web console (vanilla HTML/CSS/JS, no build step)
 |   |-- index.html                   # Tabs: Embeddings / Chat / System
 |   |-- styles.css                   # Dark theme styling
@@ -32,7 +28,8 @@ Multi-Agent-RAG/
 |   |   |-- retriever_agent.py       # Cloud-embedding semantic search over ChromaDB (top_k=10 default)
 |   |   |-- planner_agent.py         # Nemotron structured-output planning + rule-based fallback
 |   |   |-- reasoner_agent.py        # filter -> dedup(cosine>0.85) -> cross-encoder rerank -> merge
-|   |   |-- answer_agent_local.py    # Gemma 2 2B local generation, Persian prompt, fallbacks, chunked stream
+|   |   |-- answer_agent_local.py    # DISABLED legacy: local Gemma layer (documentation only)
+|   |   |-- answer_agent_nvidia.py    # Cloud answer agent: NVIDIA Mistral chat, reasoning_effort, to_thread
 |   |   `-- mock_agents.py           # MockRetriever/Planner/Reasoner/Answer for flow testing
 |   |
 |   |-- api/

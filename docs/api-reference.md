@@ -82,16 +82,16 @@ curl -X POST http://localhost:8000/v1/embed \
   "message": "Multi-Agent RAG is ready! (All features complete)",
   "vector_db_path": "data/chroma_db",
   "vector_db_documents": 6,
-  "answer_model": "google/gemma-2-2b-it",
+  "answer_model": "mistralai/mistral-large-4-1t-a52b",
   "device": "cpu",
   "cache_enabled": true,
   "cache_stats": { "enabled": true },
   "memory_stats": { "sessions": 1, "total_messages": 4, "max_history": 10 },
   "agents": {
     "retriever": "Retriever_Cloud",
-    "planner": "Planner_Nemotron3",
+    "planner": "Planner_NVIDIA",
     "reasoner": "Reasoner_Cloud_CrossEncoder",
-    "answer": "Answer_Gemma2_Local"
+    "answer": "Answer_NVIDIA_Mistral"
   }
 }
 ```
@@ -128,15 +128,15 @@ curl -X POST http://localhost:8000/v1/chat \
 
 ```json
 {
-  "agent_name": "Answer_Gemma2_Local",
+  "agent_name": "Answer_NVIDIA_Mistral",
   "success": true,
   "data": "RAG (Retrieval-Augmented Generation) ...",
   "error": null,
   "metadata": {
-    "source": "gemma_2",
-    "model": "google/gemma-2-2b-it",
+    "source": "nvidia_mistral",
+    "model": "mistralai/mistral-large-4-1t-a52b",
     "response_length": 245,
-    "mode": "local_llm"
+    "mode": "cloud_llm"
   }
 }
 ```

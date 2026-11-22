@@ -40,7 +40,7 @@ try:
     from src.agents.retriever_agent import RetrieverAgent
     from src.agents.planner_agent import PlannerAgent
     from src.agents.reasoner_agent import ReasonerAgent
-    from src.agents.answer_agent_local import LocalAnswerAgent
+    from src.agents.answer_agent_nvidia import NVIDIAAnswerAgent
 
     print("✅ Agents imported.")
 except Exception as e:
@@ -104,7 +104,7 @@ except Exception as e:
 print("🏗️  Creating FastAPI application...")
 app = FastAPI(
     title="Multi-Agent RAG System",
-    description="Professional RAG with Retriever (NVIDIA nemotron-3.5-embed via NVIDIA API), Planner (Nemotron 3 Ultra), Reasoner (CloudEmbed+CrossEncoder), Answer (Gemma 2 2B - Local)",
+    description="Professional RAG with Retriever (NVIDIA nemotron-3.5-embed via NVIDIA API), Planner (NVIDIA Mistral), Reasoner (CloudEmbed+CrossEncoder), Answer (NVIDIA Mistral Cloud)",
     version="1.0.0"
 )
 logger.info("✅ FastAPI application created.")
@@ -159,15 +159,15 @@ except Exception as e:
     logger.error(f"❌ Failed to initialize Retriever: {e}")
     sys.exit(1)
 
-# Planner: REAL (Nemotron 3 Ultra via OpenRouter - FREE)
+# Planner: REAL (Mistral Large 4 via NVIDIA API)
 try:
     planner = PlannerAgent(
-        name="Planner_Nemotron3",
-        openrouter_api_key=os.getenv("OPENROUTER_API_KEY"),
-        base_url=os.getenv("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1"),
-        model_name=os.getenv("PLANNER_MODEL", "nvidia/nemotron-3-ultra-550b-a55b:free")
+        name="Planner_NVIDIA",
+        api_key=os.getenv("NVIDIA_LLM_API_KEY"),
+        base_url=os.getenv("NVIDIA_BASE_URL", "https://integrate.api.nvidia.com/v1"),
+        model_name=os.getenv("PLANNER_MODEL", "mistralai/mistral-large-4-1t-a52b")
     )
-    logger.info("✅ Planner Agent initialized (Nemotron 3 Ultra).")
+    logger.info("✅ Planner Agent initialized (Mistral Large 4 via NVIDIA API).")
 except Exception as e:
     logger.error(f"❌ Failed to initialize Planner: {e}")
     sys.exit(1)
@@ -185,17 +185,32 @@ except Exception as e:
     logger.error(f"❌ Failed to initialize Reasoner: {e}")
     sys.exit(1)
 
-# Answer: LOCAL (Gemma 2 2B - lightweight, multilingual, good Persian support)
+# Answer: REAL (Mistral Large 4 via NVIDIA API - cloud, no local model downloads)
 try:
-    answer = LocalAnswerAgent(
-        name="Answer_Gemma2_Local",
-        model_name=os.getenv("ANSWER_MODEL", "google/gemma-2-2b-it"),
-        device=os.getenv("DEVICE", "cpu"),
-        temperature=float(os.getenv("TEMPERATURE", "0.3")),
-        max_new_tokens=int(os.getenv("MAX_TOKENS", "512")),
-        use_4bit_quantization=os.getenv("USE_4BIT", "True").lower() == "true"
+    answer = NVIDIAAnswerAgent(
+        name="Answer_NVIDIA_Mistral",
+        model_name=os.getenv("ANSWER_MODEL", "mistralai/mistral-large-4-1t-a52b"),
+        api_key=os.getenv("NVIDIA_LLM_API_KEY"),
+        base_url=os.getenv("NVIDIA_BASE_URL", "https://integrate.api.nvidia.com/v1"),
+        temperature=float(os.getenv("TEMPERATURE", "0.5")),
+        max_tokens=int(os.getenv("MAX_TOKENS", "4096")),
+        reasoning_effort=os.getenv("REASONING_EFFORT", "high")
     )
-    logger.info("✅ Answer Agent initialized (Gemma 2 2B - LOCAL).")
+
+# ----- Local Gemma layer (DISABLED - kept documented for later re-enable) -----
+# If the NVIDIA cloud ever has problems, re-enable the local fallback layer:
+#   1) from src.agents.answer_agent_local import LocalAnswerAgent
+#   2) answer = LocalAnswerAgent(
+#          name="Answer_Gemma2_Local",
+#          model_name=os.getenv("ANSWER_MODEL", "google/gemma-2-2b-it"),
+#          device=os.getenv("DEVICE", "cpu"),
+#          temperature=float(os.getenv("TEMPERATURE", "0.3")),
+#          max_new_tokens=int(os.getenv("MAX_TOKENS", "512")),
+#          use_4bit_quantization=os.getenv("USE_4BIT", "True").lower() == "true"
+#      )
+#   3) restore .env keys: ANSWER_MODEL=google/gemma-2-2b-it, DEVICE=cpu, USE_4BIT=True
+#   (needs a one-time ~1.5 GB gated Gemma download + HuggingFace license acceptance)
+    logger.info("✅ Answer Agent initialized (Mistral Large 4 via NVIDIA API - CLOUD).")
 except Exception as e:
     logger.error(f"❌ Failed to initialize Answer Agent: {e}")
     sys.exit(1)

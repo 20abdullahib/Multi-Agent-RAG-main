@@ -64,11 +64,11 @@ Rules every agent follows:
 
 **Purpose:** decide the **minimum** number of retrieved documents the Answer agent needs, to save tokens and reduce noise.
 
-**Constructor:** `PlannerAgent(name, openrouter_api_key=None, base_url=None, model_name="nvidia/nemotron-3-ultra-550b-a55b:free")`
+**Constructor:** `PlannerAgent(name, api_key=None, base_url=None, model_name="mistralai/mistral-large-4-1t-a52b", temperature=0.2, max_tokens=1024, reasoning_effort="low", timeout=60)` - key/URL default to `NVIDIA_LLM_API_KEY` / `NVIDIA_BASE_URL`
 
 **LLM mode** (when an API key is present):
 
-- Uses LangChain `ChatOpenAI` against the OpenRouter base URL: `temperature=0.2`, `max_tokens=200`, `timeout=30`.
+- Uses the OpenAI SDK directly (JSON structured-output prompt, no LangChain - see the Python 3.14 note in [Development Guide](development.md)): `temperature=0.2`, `max_tokens=1024`, `reasoning_effort="low"`, `timeout=60`, hard cap +10 s.
 - Binds structured output: `self.llm.with_structured_output(PlanOutput)` - no manual JSON parsing.
 - Prompt: a system message describing the planning rules (simple questions -> 1-2 docs, analytical -> 4-6, never > 10) plus a human message containing the query, the total retrieved count, and the **top 5 document snippets truncated to 200 chars each** (token saving).
 - Safety clamp after generation: `num_docs_needed = max(0, min(num_docs_needed, total_retrieved))` and `decision_source="llm"`.
@@ -90,7 +90,7 @@ Rules every agent follows:
 
 ---
 
-*Continued in the next section: ReasonerAgent, LocalAnswerAgent, mock agents, and how to add your own agent.*
+*Continued in the next section: ReasonerAgent, NVIDIAAnswerAgent, mock agents, and how to add your own agent.*
 ---
 
 ## ReasonerAgent (`src/agents/reasoner_agent.py`)
@@ -120,48 +120,26 @@ Rules every agent follows:
 
 ---
 
-## LocalAnswerAgent (`src/agents/answer_agent_local.py`)
+## NVIDIAAnswerAgent (`src/agents/answer_agent_nvidia.py`)
 
-**Purpose:** generate the final user-facing answer **locally** with Gemma 2 2B (no API cost, private, good Persian).
+**Purpose:** generate the final user-facing answer with the NVIDIA cloud LLM (`mistralai/mistral-large-4-1t-a52b`) - no local model downloads.
 
-**Constructor:** `LocalAnswerAgent(name, model_name="google/gemma-2-2b-it", device="cpu", temperature=0.3, max_new_tokens=512, use_4bit_quantization=True)`
+**Constructor:** `NVIDIAAnswerAgent(name, model_name=..., api_key=None, base_url=..., temperature=0.5, max_tokens=4096, top_p=1.0, reasoning_effort="high", timeout=120.0)` - key/URL default to `NVIDIA_LLM_API_KEY` / `NVIDIA_BASE_URL`.
 
-**Loading strategy:**
-
-1. If `use_4bit_quantization` and device is CPU: try `BitsAndBytesConfig(load_in_4bit=True, bnb_4bit_compute_dtype=torch.float32)`. `bitsandbytes` 4-bit mainly targets CUDA, so on CPU-only machines this usually fails.
-2. On failure (or when disabled): load a plain `text-generation` pipeline (`device=-1` for CPU).
-3. If everything fails, `self.pipeline = None` - the agent switches to **fallback responses** at runtime instead of crashing.
-
-**Prompt template** (`_build_prompt`, Gemma chat format):
-
-```
-<start_of_turn>user
-Context:
-{context_text or "No context available."}
-
-User Question: {query_text}
-
-Answer the question based ONLY on the context above. If the answer is not in
-the context, say "I couldn't find this information in the provided documents."
-Keep your response in Persian/Farsi.
-<end_of_turn>
-<start_of_turn>model
-```
+**Prompt:** a system message (answer ONLY from the provided context, respond in Persian/Farsi) plus a user message with the merged context and the question.
 
 **Process:**
 
 1. Read `final_context` from shared context (empty `Context` if absent).
-2. If the pipeline is `None`: return `_fallback_response` - either the first document excerpt (truncated to 500 chars) with a warning header, or a not-found message; metadata `mode="fallback"`.
-3. Otherwise generate with `do_sample=True` and `pad_token_id=eos_token_id`, strip the prompt from the output.
-4. Empty generation -> fixed Persian apology message.
+2. `chat.completions.create(...)` with `reasoning_effort` forwarded - executed in a worker thread (`asyncio.to_thread`) with a hard `asyncio.wait_for` cap (`timeout + 30 s`), so the event loop is never blocked and requests cannot hang forever.
+3. Empty generation -> fixed Persian apology message.
+4. Any API failure -> `AgentResponse(success=False, error=...)`.
 
-**Response metadata:** `source="gemma_2"`, `model`, `response_length`, `mode="local_llm"`.
+**Response metadata:** `source="nvidia_mistral"`, `model`, `response_length`, `mode="cloud_llm"`.
 
-**Streaming (`stream`):** the full answer is generated first, then yielded in **10-character chunks** (a simplicity trade-off, not true token streaming). Errors are yielded as a warning chunk.
+**Streaming (`stream`):** the full answer is generated first, then yielded in ~10-character chunks (a simplicity trade-off, not true token streaming).
 
-> Note: the `pipeline(...)` call is synchronous inside the async `process`, so generation blocks the event loop for its duration (see [Development Guide](development.md), known issue 11).
-
----
+> The previous LOCAL Gemma 2 agent (`src/agents/answer_agent_local.py`) is a DISABLED legacy layer kept for documentation - see [Development Guide](development.md) to re-enable it as a fallback layer.
 
 ## Mock Agents (`src/agents/mock_agents.py`)
 

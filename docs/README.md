@@ -5,9 +5,9 @@ Welcome to the official documentation for the **Multi-Agent RAG System**: a prod
 Four specialized agents cooperate on every request:
 
 1. **Retriever** - semantic search over ChromaDB using `nvidia/nemotron-3.5-embed-8b` served by the NVIDIA API (4096-dim, multilingual, cloud)
-2. **Planner** - decides the minimum number of documents needed (NVIDIA Nemotron 3 Ultra via OpenRouter, with a rule-based fallback)
+2. **Planner** - decides the minimum number of documents needed (NVIDIA Mistral Large 4 via the NVIDIA API, with a rule-based fallback)
 3. **Reasoner** - filters, deduplicates, and re-ranks documents (NVIDIA cloud embeddings + `ms-marco-MiniLM-L-6-v2` cross-encoder)
-4. **Answer** - generates the final response locally with `google/gemma-2-2b-it`
+4. **Answer** - generates the final response in the cloud with `mistralai/mistral-large-4-1t-a52b` (NVIDIA API)
 
 The system ships with Redis response caching, in-process conversation memory, Server-Sent Events (SSE) streaming, and a retrieval evaluation framework (Precision@k, Recall@k, MRR, Hit Rate).
 
@@ -54,7 +54,7 @@ python main.py
 # Web console -> http://localhost:8000/  (embeddings tester, chat, system)
 ```
 
-> The first run downloads the Gemma 2 weights (~1.5 GB). Embeddings run in the cloud via the NVIDIA API (requires `NVIDIA_API_KEY`).
+> No large model downloads: embeddings, planning, and answering all run in the NVIDIA cloud (`NVIDIA_API_KEY` / `NVIDIA_LLM_API_KEY`). The only first-run download is the ~80 MB cross-encoder re-ranker.
 > See [Getting Started](getting-started.md) for the complete walkthrough and troubleshooting.
 
 ---
@@ -67,7 +67,7 @@ python main.py
 | Persistent vector database (ChromaDB, collection `rag_documents`) | `src/core/vector_store.py` |
 | LLM-based document planning with rule-based fallback | `src/agents/planner_agent.py` |
 | Semantic deduplication (cosine > 0.85) + cross-encoder re-ranking | `src/agents/reasoner_agent.py` |
-| Local answer generation (Gemma 2 2B, optional 4-bit quantization) | `src/agents/answer_agent_local.py` |
+| Cloud answer generation (NVIDIA Mistral Large 4, reasoning_effort) | `src/agents/answer_agent_nvidia.py` |
 | Redis response cache (per-user, TTL 3600 s, normalized keys) | `src/cache/redis_client.py` |
 | In-process conversation memory (last 10 turns per session) | `src/memory/conversation_memory.py` |
 | REST + SSE streaming API (versioned under `/v1`) | `src/api/routes.py`, `src/api/streaming.py` |
@@ -82,12 +82,12 @@ python main.py
 | Layer | Technology |
 |-------|------------|
 | API framework | FastAPI + Uvicorn (host `0.0.0.0`, port `8000`) |
-| LLM orchestration | LangChain (`ChatOpenAI` pointed at the OpenRouter endpoint) |
+| LLM orchestration | OpenAI SDK clients pointed at the NVIDIA endpoint (LangChain core for the Chroma/embeddings interfaces) |
 | Vector database | ChromaDB 1.5.9, persistent client, telemetry disabled |
 | Embeddings | `nvidia/nemotron-3.5-embed-8b` via the NVIDIA API (cloud) |
 | Re-ranking | `cross-encoder/ms-marco-MiniLM-L-6-v2` |
-| Answer LLM | `google/gemma-2-2b-it` (HuggingFace `transformers`, runs locally) |
-| Planner LLM | `nvidia/nemotron-3-ultra-550b-a55b:free` (OpenRouter free tier) |
+| Answer LLM | `mistralai/mistral-large-4-1t-a52b` (NVIDIA API, cloud) |
+| Planner LLM | `mistralai/mistral-large-4-1t-a52b` (NVIDIA API, cloud) |
 | Cache | Redis 7 (`redis-py`), optional |
 | Config / validation | Pydantic v2, pydantic-settings, python-dotenv |
 | Tests | pytest (unit tests for the data schemas) |

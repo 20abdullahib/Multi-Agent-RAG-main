@@ -1,73 +1,108 @@
+"""
+Planning Agent powered by NVIDIA Mistral Large 4 (cloud via the NVIDIA API).
 
+Uses the OpenAI SDK directly (no LangChain) with a JSON structured-output
+prompt, and falls back to deterministic rule-based planning when the LLM
+is unavailable or returns anything unparsable.
+
+Responsibilities:
+1. Analyze the user's query.
+2. Review the snippets of retrieved documents.
+3. Decide the MINIMAL number of documents needed to answer accurately.
+4. Fallback to rule-based logic if the LLM is unavailable.
+
+This design prevents token wastage and improves answer precision.
+"""
+
+import asyncio
+import json
 import logging
 import os
-from typing import Dict, Any, Optional
+from typing import Any, Dict, Optional
 
-from langchain_openai import ChatOpenAI
-from langchain_core.prompts import ChatPromptTemplate
+from openai import OpenAI
 
 from src.agents.base import BaseAgent
 from src.models.schemas import Query, AgentResponse, PlanOutput
 
 logger = logging.getLogger(__name__)
 
+DEFAULT_PLANNER_MODEL = "mistralai/mistral-large-4-1t-a52b"
+DEFAULT_BASE_URL = "https://integrate.api.nvidia.com/v1"
+
+PLANNER_SYSTEM_PROMPT = (
+    "You are a precise RAG Planning Agent. Your ONLY task is to decide the "
+    "MINIMUM number of documents needed to answer the user's query.\n"
+    "Rules:\n"
+    "- Simple, factual questions (e.g., 'What is AI?') -> 1 or 2 docs.\n"
+    "- Complex, analytical questions -> 4 to 6 docs.\n"
+    "- Never exceed 10 docs.\n"
+    "- Respond with ONLY a JSON object, no extra text, in this exact shape:\n"
+    '{"num_docs_needed": <integer 0-10>, "reasoning": "<short explanation>"}'
+)
+
 
 class PlannerAgent(BaseAgent):
     """
-    The Planning Agent powered by NVIDIA Nemotron 3 Ultra (FREE via OpenRouter).
+    The Planning Agent powered by NVIDIA Mistral Large 4 (cloud via the NVIDIA API).
 
-    Responsibilities:
-    1. Analyze the user's query.
-    2. Review the snippets of retrieved documents.
-    3. Decide the MINIMAL number of documents needed to answer accurately.
-    4. Fallback to rule-based logic if the LLM is unavailable.
-
-    This design prevents token wastage and improves answer precision.
+    Uses the OpenAI SDK directly (no LangChain - see the Python 3.14 note in
+    docs/development.md) with a JSON structured-output prompt, and a
+    deterministic rule-based fallback when the LLM is unavailable.
     """
 
     def __init__(
             self,
             name: str,
-            openrouter_api_key: Optional[str] = None,
+            api_key: Optional[str] = None,
             base_url: Optional[str] = None,
-            model_name: str = "nvidia/nemotron-3-ultra-550b-a55b:free"
+            model_name: str = DEFAULT_PLANNER_MODEL,
+            temperature: float = 0.2,
+            max_tokens: int = 1024,
+            reasoning_effort: str = "low",
+            timeout: float = 60.0,
     ):
         """
-        Initialize the Planner Agent with the free NVIDIA Nemotron 3 Ultra model.
+        Initialize the Planner Agent with the NVIDIA Mistral Large 4 cloud model.
 
         Args:
-            name: Agent identifier (e.g., "Planner_Nemotron3").
-            openrouter_api_key: API key from OpenRouter. Reads from env if None.
-            base_url: OpenRouter endpoint. Defaults to OpenRouter's v1 URL.
-            model_name: The specific model ID. Using the free Ultra version.
+            name: Agent identifier (e.g., "Planner_NVIDIA").
+            api_key: NVIDIA API key. Reads from NVIDIA_LLM_API_KEY env if None.
+            base_url: NVIDIA OpenAI-compatible endpoint (integrate.api.nvidia.com).
+            model_name: The chat model ID used for planning.
+            temperature: Low temperature for consistent, deterministic outputs.
+            max_tokens: Headroom - reasoning models may emit thinking tokens first.
+            reasoning_effort: Reasoning effort hint ("low" keeps planning fast).
+            timeout: Per-request timeout in seconds.
         """
         super().__init__(name)
 
         # Read credentials from environment variables if not provided
-        self.api_key = openrouter_api_key or os.getenv("OPENROUTER_API_KEY")
-        self.base_url = base_url or os.getenv("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1")
+        self.api_key = api_key or os.getenv("NVIDIA_LLM_API_KEY")
+        self.base_url = base_url or os.getenv("NVIDIA_BASE_URL", DEFAULT_BASE_URL)
         self.model_name = model_name
-        self.llm = None
+        self.temperature = temperature
+        self.max_tokens = max_tokens
+        self.reasoning_effort = reasoning_effort
+        self.timeout = timeout
 
-        # Initialize the LLM if we have an API key
+        self._client = None
         if self.api_key:
             try:
-                # OpenRouter uses the OpenAI SDK format, so we use ChatOpenAI
-                # with a custom base_url pointing to OpenRouter.
-                self.llm = ChatOpenAI(
+                # The NVIDIA endpoint uses the OpenAI SDK format, so we point an
+                # OpenAI client at the NVIDIA integrate API.
+                self._client = OpenAI(
                     api_key=self.api_key,
                     base_url=self.base_url,
-                    model=self.model_name,
-                    temperature=0.2,  # Low temperature for consistent, deterministic outputs
-                    max_tokens=200,  # We only need a short JSON response
-                    timeout=30,  # Prevent hanging requests
+                    timeout=timeout,
+                    max_retries=0,  # deterministic timing: our fallback logic handles failures
                 )
-                logger.info(f"PlannerAgent: Successfully initialized {model_name} via OpenRouter.")
+                logger.info("PlannerAgent: Successfully initialized %s via the NVIDIA API.", model_name)
             except Exception as e:
-                logger.error(f"PlannerAgent: Failed to init LLM: {e}. Falling back to rule-based.")
-                self.llm = None
+                logger.error("PlannerAgent: Failed to init LLM: %s. Falling back to rule-based.", e)
+                self._client = None
         else:
-            logger.warning("PlannerAgent: No OPENROUTER_API_KEY found. Running in RULE-BASED mode.")
+            logger.warning("PlannerAgent: No NVIDIA_LLM_API_KEY found. Running in RULE-BASED mode.")
 
     def _rule_based_plan(self, query: Query, total_retrieved: int) -> PlanOutput:
         """
@@ -106,6 +141,46 @@ class PlannerAgent(BaseAgent):
             decision_source="rule_based"
         )
 
+    def _plan_with_llm(self, query: Query, total_retrieved: int, snippets_text: str) -> PlanOutput:
+        """
+        Synchronous LLM planning call (runs inside a worker thread).
+
+        Asks for a strict JSON object and parses it defensively; any failure
+        raises so the caller can fall back to rule-based planning.
+        """
+        response = self._client.chat.completions.create(
+            model=self.model_name,
+            messages=[
+                {"role": "system", "content": PLANNER_SYSTEM_PROMPT},
+                {
+                    "role": "user",
+                    "content": (
+                        f"User Query: {query.text}\n\n"
+                        f"Total Retrieved Documents Count: {total_retrieved}\n\n"
+                        f"Relevant Snippets (Top 5):\n{snippets_text}\n\n"
+                        "Based on the above, what is the optimal number of documents to use?"
+                    ),
+                },
+            ],
+            max_tokens=self.max_tokens,
+            temperature=self.temperature,
+            extra_body={"reasoning_effort": self.reasoning_effort},
+        )
+
+        content = (response.choices[0].message.content or "").strip()
+        start, end = content.find("{"), content.rfind("}")
+        if start == -1 or end <= start:
+            raise ValueError(f"No JSON object in planner response: {content[:120]}")
+
+        data = json.loads(content[start : end + 1])
+        # Clamp to the PlanOutput schema bounds before validation
+        num_docs = max(0, min(int(data.get("num_docs_needed", 3)), 10))
+        return PlanOutput(
+            num_docs_needed=num_docs,
+            reasoning=str(data.get("reasoning", "")),
+            decision_source="llm",
+        )
+
     async def process(self, query: Query, shared_context: Optional[Dict[str, Any]] = None) -> AgentResponse:
         """
         Main execution logic for the Planner Agent.
@@ -113,79 +188,50 @@ class PlannerAgent(BaseAgent):
         Steps:
         1. Fetch the retrieved documents from the shared_context.
         2. If no docs or no LLM -> Use rule-based.
-        3. Else -> Use LLM with structured output to decide.
+        3. Else -> LLM JSON planning (worker thread), defensive parsing.
         4. Store the decision back into shared_context for the Reasoner.
         """
         try:
-            # Step 1: Extract retrieved documents
-            retrieved_docs = shared_context.get("retrieved_docs", [])
+            retrieved_docs = (shared_context or {}).get("retrieved_docs", [])
             total_retrieved = len(retrieved_docs)
 
             # Step 2: Handle edge cases (no docs or no LLM)
             if total_retrieved == 0:
                 plan = self._rule_based_plan(query, 0)
                 logger.info("Planner: No documents available. Set to 0.")
-            elif self.llm is None:
+            elif self._client is None:
                 plan = self._rule_based_plan(query, total_retrieved)
-                logger.info(f"Planner: Using rule-based logic (LLM unavailable). Chose {plan.num_docs_needed} docs.")
+                logger.info("Planner: Using rule-based logic (LLM unavailable). Chose %s docs.", plan.num_docs_needed)
             else:
-                # Step 3: ---------- LLM Planning with Structured Output ----------
+                # Step 3: ---------- LLM planning with JSON structured output ----------
                 try:
-                    # 3.1 Bind the Pydantic model to the LLM.
-                    # This forces the LLM to return a valid JSON matching our PlanOutput schema.
-                    structured_llm = self.llm.with_structured_output(PlanOutput)
-
-                    # 3.2 Prepare the prompt.
-                    # We use a system message to set the role and a human message with the data.
-                    prompt = ChatPromptTemplate.from_messages([
-                        ("system", """You are a precise RAG Planning Agent.
-Your ONLY task is to decide the MINIMUM number of documents needed to answer the user's query.
-
-Rules to follow:
-- Simple, factual questions (e.g., "What is AI?") -> 1 or 2 docs.
-- Complex, analytical questions (e.g., "Compare X and Y with detailed examples") -> 4 to 6 docs.
-- Never exceed 10 docs.
-- If the query is extremely short, use fewer docs.
-- If the query asks for specific details or sources, use more docs.
-
-Provide your reasoning clearly and concisely."""),
-                        ("human", """User Query: {query}
-
-Total Retrieved Documents Count: {count}
-
-Relevant Snippets (Top 5):
-{snippets}
-
-Based on the above, what is the optimal number of documents to use?""")
-                    ])
-
-                    # 3.3 Prepare a summary of the top 5 documents to save tokens.
-                    # We truncate each text to 200 characters to fit the context window easily.
+                    # Prepare a summary of the top 5 documents to save tokens.
                     snippets = []
                     for i, doc in enumerate(retrieved_docs[:5]):
                         text = doc.get("text", "")[:200].replace("\n", " ")
                         snippets.append(f"Doc {i + 1}: {text}...")
                     snippets_text = "\n".join(snippets) if snippets else "No snippets available."
 
-                    # 3.4 Execute the chain.
-                    # The LLM will output a PlanOutput object directly (no manual JSON parsing!)
-                    chain = prompt | structured_llm
-                    plan: PlanOutput = await chain.ainvoke({
-                        "query": query.text,
-                        "count": total_retrieved,
-                        "snippets": snippets_text
-                    })
+                    # Network call -> worker thread so the event loop is not blocked.
+                    plan = await asyncio.wait_for(
+                        asyncio.to_thread(
+                            self._plan_with_llm,
+                            query,
+                            total_retrieved,
+                            snippets_text,
+                        ),
+                        timeout=self.timeout + 10,
+                    )
 
-                    # 3.5 Safety clamp:
-                    # Ensure the LLM's number is between 0 and total_retrieved.
-                    plan.num_docs_needed = max(0, min(plan.num_docs_needed, total_retrieved))
+                    # Safety clamp: ensure the number is within [0, total_retrieved]
+                    plan.num_docs_needed = max(0, min(int(plan.num_docs_needed), total_retrieved))
                     plan.decision_source = "llm"
 
-                    logger.info(f"Planner: LLM decided to use {plan.num_docs_needed} docs. Reason: {plan.reasoning}")
+                    logger.info("Planner: LLM decided to use %s docs. Reason: %s", plan.num_docs_needed, plan.reasoning)
 
                 except Exception as llm_err:
                     # Fallback to rule-based if the LLM call fails for any reason
-                    logger.error(f"Planner: LLM call failed ({llm_err}). Falling back to rule-based.")
+                    logger.error("Planner: LLM call failed (%s). Falling back to rule-based.", llm_err)
                     plan = self._rule_based_plan(query, total_retrieved)
 
             # Step 4: Share the decision with the rest of the pipeline.
@@ -202,13 +248,13 @@ Based on the above, what is the optimal number of documents to use?""")
                 metadata={
                     "decision_source": plan.decision_source,
                     "total_retrieved": total_retrieved,
-                    "num_docs_needed": plan.num_docs_needed
-                }
+                    "num_docs_needed": plan.num_docs_needed,
+                },
             )
 
         except Exception as e:
             # Catch any catastrophic errors (e.g., memory issues, type mismatches)
-            logger.exception(f"PlannerAgent crashed unexpectedly: {str(e)}")
+            logger.exception("PlannerAgent crashed unexpectedly: %s", str(e))
             return AgentResponse(
                 agent_name=self.name,
                 success=False,

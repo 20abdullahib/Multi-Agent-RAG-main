@@ -11,10 +11,9 @@ This guide walks you from a fresh clone to a running Multi-Agent RAG API.
 | OS | Windows, Linux, or macOS |
 | Python | 3.10 or newer (the development environment uses 3.14) |
 | RAM | 4 GB minimum for the full stack; extra headroom recommended for local LLM inference |
-| Disk | ~2.5 GB for Python packages + the local answer model (Gemma 2 2B ~1.5 GB; embeddings run in the cloud) |
+| Disk | ~2.5 GB for Python packages; no LLM models are downloaded (embeddings + planner + answer run in the NVIDIA cloud; only a ~80 MB cross-encoder is fetched once) |
 | Redis | Optional - only needed for response caching (Docker or native install) |
-| OpenRouter API key | Optional - enables LLM-based planning on the free tier. Without it the Planner silently falls back to rule-based logic |
-| NVIDIA API key | **Required** - `NVIDIA_API_KEY` for the cloud embedding API (`integrate.api.nvidia.com`). The local Gemma answer model downloads from HuggingFace once (gated - accept the license, see step 6) |
+| NVIDIA API keys | **Required** - `NVIDIA_API_KEY` (embeddings) and `NVIDIA_LLM_API_KEY` (planner + answer chat model) for `integrate.api.nvidia.com` |
 
 ---
 
@@ -59,22 +58,20 @@ Get-Content requirements.txt | Set-Content -Encoding UTF8 requirements.txt
 Create a `.env` file in the project root (next to `main.py`). Template:
 
 ```dotenv
-# OpenRouter (Planner Agent - free tier)
-OPENROUTER_API_KEY="sk-or-v1-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
-OPENROUTER_BASE_URL=https://openrouter.ai/api/v1
-PLANNER_MODEL=nvidia/nemotron-3-ultra-550b-a55b:free
+# NVIDIA LLM (Planner + Answer - cloud)
+NVIDIA_LLM_API_KEY=nvapi-xxxxxxxxxxxxxxxxxxxx
+PLANNER_MODEL=mistralai/mistral-large-4-1t-a52b
+ANSWER_MODEL=mistralai/mistral-large-4-1t-a52b
+REASONING_EFFORT=high
 
 # Redis cache
 REDIS_URL=redis://localhost:6379/0
 CACHE_TTL=3600
 CACHE_ENABLED=True
 
-# Answer Agent (local Gemma 2)
-ANSWER_MODEL=google/gemma-2-2b-it
-DEVICE=cpu
-TEMPERATURE=0.3
-MAX_TOKENS=512
-USE_4BIT=True
+# LLM generation
+TEMPERATURE=0.5
+MAX_TOKENS=4096
 
 # NVIDIA (cloud embeddings - REQUIRED)
 NVIDIA_API_KEY=nvapi-xxxxxxxxxxxxxxxxxxxx
@@ -107,12 +104,9 @@ Option B - native Redis: install and run `redis-server`, then make sure `REDIS_U
 
 Option C - skip Redis entirely: set `CACHE_ENABLED=False` (or just ignore the startup warning).
 
-## 6. Gemma 2 Access (First Download Only)
+## 6. First-Run Downloads
 
-Embeddings no longer use HuggingFace (they run on the NVIDIA API). The local answer model `google/gemma-2-2b-it` still downloads from HuggingFace once and is a gated model:
-
-1. Log in at huggingface.co, open the model page, and accept Google's license.
-2. Create an access token and authenticate, e.g. `huggingface-cli login`, or set the `HF_TOKEN` environment variable.
+No LLM models are downloaded: embeddings, planning, and answering all run in the NVIDIA cloud (`integrate.api.nvidia.com`). The only first-run download is the ~80 MB cross-encoder re-ranker (`cross-encoder/ms-marco-MiniLM-L-6-v2`) used by the Reasoner.
 
 ## 7. Ingest the Sample Documents
 
@@ -137,7 +131,7 @@ Startup sequence (all steps are logged):
 
 1. Loads `.env` and configures logging.
 2. Initializes the persistent `VectorStoreManager` and logs the document count.
-3. Initializes the shared cloud embeddings client (NVIDIA API), then instantiates the four agents: Retriever (ChromaDB search), Planner (Nemotron via OpenRouter), Reasoner (NVIDIA embeddings + cross-encoder), Answer (Gemma 2 local). The first run downloads the Gemma and cross-encoder weights.
+3. Initializes the shared cloud embeddings client (NVIDIA API), then instantiates the four agents: Retriever (ChromaDB search), Planner (NVIDIA Mistral), Reasoner (NVIDIA embeddings + cross-encoder), Answer (NVIDIA Mistral cloud). No large downloads: only the ~80 MB cross-encoder on first run.
 4. Connects Redis (auto-disables on failure) and creates the in-process conversation memory.
 5. Builds the `GatewayOrchestrator` and injects it (plus the shared embeddings client) into the API routes.
 6. Mounts the web console from `frontend/` at `/` (embeddings tester, chat, system tabs).
@@ -175,13 +169,13 @@ Web console: <http://localhost:8000/> - the **Embeddings** tab is a live tester 
 | Symptom | Cause / Fix |
 |---------|-------------|
 | `Redis connection failed ... Cache disabled` warning at startup | Redis is not running or `REDIS_URL` is wrong. Remember the 6379 vs 6381 sample mismatch. The API still works without cache. |
-| 401/403 when downloading Gemma 2 | Gated model - accept the license on HuggingFace and provide a token (`huggingface-cli login` or `HF_TOKEN`). |
+| Answer requests fail with 401/404 | `NVIDIA_LLM_API_KEY` missing/invalid, or `ANSWER_MODEL` is not enabled for your NVIDIA account. |
 | Embedding requests fail with 401 | Missing/invalid `NVIDIA_API_KEY` - create a key at build.nvidia.com and set it in `.env`. |
 | Embedding requests fail with 429 | NVIDIA API rate limit - the client retries with backoff; lower request volume or upgrade your NVIDIA account. |
 | `Embedding failed after N attempts` | No network access to integrate.api.nvidia.com (proxy/firewall) or the service is temporarily down. |
-| Logs say `Planner: Using rule-based logic (LLM unavailable)` | Missing/invalid `OPENROUTER_API_KEY`, or the free model is temporarily unavailable. The pipeline continues with heuristics. |
-| First request is very slow | Models are downloading (several GB). Subsequent requests are faster; CPU inference adds a few seconds per answer. |
-| 4-bit quantization warning on CPU | `bitsandbytes` 4-bit mainly targets CUDA. On CPU-only machines the code detects the failure and **falls back to a full-precision load** - this is expected. |
+| Logs say `Planner: Using rule-based logic (LLM unavailable)` | The NVIDIA planning call timed out or `NVIDIA_LLM_API_KEY` is missing/invalid. The pipeline continues instantly with heuristics. |
+| First answer is slow | Reasoning models can take tens of seconds (`reasoning_effort=high`). Lower `REASONING_EFFORT` in `.env` for speed. |
+
 | `ModuleNotFoundError: src` | Run scripts from the project root (`python main.py`), not from inside `src/`. |
 | Port 8000 already in use | Stop the other process or edit the `uvicorn.run(...)` call at the bottom of `main.py`. |
 | Vector store returns empty results | The DB is empty - run `python scripts/ingest_data.py` first (check the document count in `/health`). |

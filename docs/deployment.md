@@ -86,7 +86,7 @@ volumes:
 Notes:
 
 - Convert `requirements.txt` to UTF-8 first (`Get-Content requirements.txt | Set-Content -Encoding UTF8 requirements.txt`) - some Docker base images/pip paths dislike UTF-16.
-- Model downloads happen on first start unless the `hf_cache` volume is pre-populated; the Gemma 2 download additionally requires accepting the license and providing `HF_TOKEN`.
+- No LLM models are downloaded; the only first-run fetch is the ~80 MB cross-encoder re-ranker (cached in the HuggingFace cache volume).
 - The image is large (PyTorch + models); consider CPU-only torch wheels or a GPU base image for `DEVICE=cuda`.
 - `HF_HOME` in the Dockerfile routes the HuggingFace cache into the mounted volume.
 
@@ -96,7 +96,7 @@ Notes:
 - [ ] **TLS** - terminate at a reverse proxy (nginx/Traefik/Caddy) in front of Uvicorn.
 - [ ] **CORS + rate limiting** - the pipeline is CPU-heavy; protect `/v1/chat*`.
 - [ ] **Redis hardening** - set a password (`--requirepass`), enable AOF/RDB persistence, keep the volume.
-- [ ] **Secrets** - inject `OPENROUTER_API_KEY` / `NVIDIA_API_KEY` via the orchestrator's secret manager, never bake them into images.
+- [ ] **Secrets** - inject `NVIDIA_API_KEY` / `NVIDIA_LLM_API_KEY` via the orchestrator's secret manager, never bake them into images.
 - [ ] **Statefulness** - conversation memory is in-process; run a single worker or externalize memory to Redis (see `src/memory/long_term.py`).
 - [ ] **Health checks** - wire `/health` into container/orchestrator healthchecks.
 - [ ] **Observability** - ship structured logs; consider adding request IDs and latency metrics per agent stage.

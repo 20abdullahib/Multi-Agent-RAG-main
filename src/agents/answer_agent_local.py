@@ -1,3 +1,11 @@
+# =====================================================================
+# DISABLED LEGACY LAYER - local Gemma 2 2B answer agent.
+# The active answer agent is src/agents/answer_agent_nvidia.py (NVIDIA cloud).
+# Kept ONLY as documentation for re-enabling a local fallback layer later
+# (requires a one-time ~1.5 GB gated model download - large LLM downloads
+# are not permitted without explicit approval).
+# See docs/development.md -> "Local LLM layer (disabled)".
+# =====================================================================
 
 import logging
 from typing import Dict, Any, Optional, AsyncGenerator

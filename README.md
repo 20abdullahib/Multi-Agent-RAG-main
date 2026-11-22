@@ -5,7 +5,7 @@
 [![LangChain](https://img.shields.io/badge/LangChain-0.3.14-orange.svg)](https://www.langchain.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
-A production-ready **Multi-Agent Retrieval-Augmented Generation (RAG)** system built with FastAPI, LangChain, and local LLMs. This project implements a complete enterprise-grade RAG pipeline with 4 specialized agents, caching, streaming, memory, and comprehensive evaluation.
+A production-ready **Multi-Agent Retrieval-Augmented Generation (RAG)** system built with FastAPI and NVIDIA cloud AI (embeddings + planner + answer - no local LLM downloads). This project implements a complete enterprise-grade RAG pipeline with 4 specialized agents, caching, streaming, memory, and comprehensive evaluation.
 
 ---
 
@@ -56,7 +56,7 @@ Complete, up-to-date documentation for every module lives in the [docs/](docs/) 
                                              ▼
                            ┌─────────────────────────────────────┐
                            │          PLANNER AGENT              │
-                           │    (Nemotron 3 Ultra - FREE)        │
+                           │    (NVIDIA Mistral - Cloud)        │
                            │                                     │
                            │  Analyzes query & docs              │
                            │        ────────► Decide N Docs     │
@@ -78,7 +78,7 @@ Complete, up-to-date documentation for every module lives in the [docs/](docs/) 
                                              ▼
                            ┌─────────────────────────────────────┐
                            │          ANSWER AGENT               │
-                           │    (Gemma 2 2B - Local)             │
+                           │    (NVIDIA Mistral - Cloud)             │
                            │                                     │
                            │  Generate response based on         │
                            │  context + query                    │
@@ -103,9 +103,9 @@ Complete, up-to-date documentation for every module lives in the [docs/](docs/) 
 | Agent | Model | Responsibility |
 |-------|-------|----------------|
 | **Retriever** | nvidia/nemotron-3.5-embed-8b (cloud) | Semantic search over vector database |
-| **Planner** | Nemotron 3 Ultra (FREE) | Decides optimal number of documents |
+| **Planner** | mistralai/mistral-large-4-1t-a52b (NVIDIA cloud) | Decides optimal number of documents |
 | **Reasoner** | Cloud Embeddings + Cross-Encoder | Deduplicates, reranks, merges context |
-| **Answer** | Gemma 2 2B (Local) | Generates final Persian/English response |
+| **Answer** | mistralai/mistral-large-4-1t-a52b (NVIDIA cloud) | Generates final Persian/English response |
 
 ### 🚀 Advanced Features
 
@@ -114,7 +114,7 @@ Complete, up-to-date documentation for every module lives in the [docs/](docs/) 
 - **🧠 Conversation Memory**: Maintains context across multiple turns per session
 - **📊 Evaluation Framework**: Precision@k, Recall@k, MRR, Hit Rate with 100+ test queries
 - **🔍 Cross-Encoder Reranking**: Improves retrieval precision with ms-marco-MiniLM-L-6-v2
-- **💻 Fully Local**: No API costs for Answer Agent (Gemma 2 runs locally)
+- **💻 Fully Local**: All LLMs run in the NVIDIA cloud (no local model downloads)
 
 ---
 
@@ -126,8 +126,8 @@ Complete, up-to-date documentation for every module lives in the [docs/](docs/) 
 | **LLM Orchestration** | LangChain |
 | **Embedding Model** | nvidia/nemotron-3.5-embed-8b (NVIDIA API - Cloud) |
 | **Reranker** | cross-encoder/ms-marco-MiniLM-L-6-v2 |
-| **Answer Model** | google/gemma-2-2b-it (4-bit quantized) |
-| **Planner Model** | nvidia/nemotron-3-ultra-550b-a55b:free (via OpenRouter) |
+| **Answer Model** | mistralai/mistral-large-4-1t-a52b (NVIDIA API) |
+| **Planner Model** | mistralai/mistral-large-4-1t-a52b (via NVIDIA API) |
 | **Vector Database** | ChromaDB |
 | **Cache** | Redis |
 | **Evaluation** | Custom metrics (Precision, Recall, MRR, Hit Rate) |
@@ -164,22 +164,19 @@ Step 4: Set Up Environment Variables
 Create a .env file in the project root:
 
 env
-# OpenRouter (for Planner Agent - FREE)
-OPENROUTER_API_KEY=your_openrouter_api_key
-OPENROUTER_BASE_URL=https://openrouter.ai/api/v1
-PLANNER_MODEL=nvidia/nemotron-3-ultra-550b-a55b:free
+# NVIDIA LLM (Planner + Answer - cloud)
+NVIDIA_LLM_API_KEY=your_nvidia_api_key
+PLANNER_MODEL=mistralai/mistral-large-4-1t-a52b
+ANSWER_MODEL=mistralai/mistral-large-4-1t-a52b
 
 # Redis Cache
 REDIS_URL=redis://localhost:6381/0
 CACHE_TTL=3600
 CACHE_ENABLED=True
 
-# Answer Agent (Gemma 2)
-ANSWER_MODEL=google/gemma-2-2b-it
-DEVICE=cpu
-TEMPERATURE=0.3
-MAX_TOKENS=512
-USE_4BIT=True
+# LLM generation
+TEMPERATURE=0.5
+MAX_TOKENS=4096
 
 # Embedding Models
 EMBEDDING_MODEL=nvidia/nemotron-3.5-embed-8b
@@ -250,13 +247,13 @@ json
 Response Schema
 json
 {
-  "agent_name": "Answer_Gemma2_Local",
+  "agent_name": "Answer_NVIDIA_Mistral",
   "success": true,
   "data": "Response text...",
   "error": null,
   "metadata": {
-    "source": "gemma_2",
-    "model": "google/gemma-2-2b-it",
+    "source": "nvidia_mistral",
+    "model": "mistralai/mistral-large-4-1t-a52b",
     "response_length": 123,
     "mode": "local_llm"
   }
@@ -287,7 +284,7 @@ Multi-Agent-RAG/
 │   │   ├── retriever_agent.py         # Semantic search
 │   │   ├── planner_agent.py           # Document count decision
 │   │   ├── reasoner_agent.py          # Dedup, rerank, merge
-│   │   └── answer_agent_local.py      # Gemma 2 response generation
+│   │   └── answer_agent_nvidia.py    # NVIDIA Mistral cloud generation (local layer disabled)
 │   ├── core/
 │   │   ├── orchestrator.py            # Gateway orchestrator
 │   │   └── vector_store.py            # ChromaDB manager
@@ -342,11 +339,11 @@ Distributed under the MIT License. See LICENSE for more information.
 🙏 Acknowledgements
 nvidia/nemotron-3.5-embed-8b - Embedding model (via NVIDIA API)
 
-Google Gemma 2 - Answer model
+Google Gemma 2 - Answer model (DISABLED local legacy layer)
 
-NVIDIA Nemotron - Planner model
+NVIDIA Mistral Large 4 - Planner + Answer model (cloud)
 
-OpenRouter - Free LLM API
+NVIDIA API - Embeddings + LLM inference
 
 LangChain - LLM orchestration
 

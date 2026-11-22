@@ -26,8 +26,8 @@ The system is a **sequential four-agent pipeline** wrapped by a gateway orchestr
              |                                                       |
              |  +-----------+   +-----------+   +-----------+        |
              |  | RETRIEVER |-->|  PLANNER  |-->| REASONER  |        |
-             |  | NVIDIA    |   | Nemotron  |   | NVIDIA    |        |
-             |  | ChromaDB  |   | OpenRouter|   | X-Encoder |        |
+             |  | NVIDIA    |   | Mistral   |   | NVIDIA    |        |
+             |  | ChromaDB  |   | NVIDIA API|   | X-Encoder |        |
              |  | top-10    |   | how many  |   | dedup ->  |        |
              |  | docs      |   | docs?     |   | rerank -> |        |
              |  |           |   |           |   | merge     |        |
@@ -36,8 +36,8 @@ The system is a **sequential four-agent pipeline** wrapped by a gateway orchestr
              |                          v                            |
              |                  +---------------+                    |
              |                  |    ANSWER     |                    |
-             |                  | Gemma 2 2B    |                    |
-             |                  | local, Persian|                    |
+             |                  | NVIDIA Mistral|                    |
+             |                  | cloud, Persian|                    |
              |                  +-------+-------+                    |
              +--------------------------+----------------------------+
                                         |
@@ -56,7 +56,7 @@ The system is a **sequential four-agent pipeline** wrapped by a gateway orchestr
 | `RetrieverAgent` | `src/agents/retriever_agent.py` | Embeds the query (cloud) and runs semantic search on ChromaDB |
 | `PlannerAgent` | `src/agents/planner_agent.py` | Decides how many of the retrieved docs are actually needed (LLM, rule-based fallback) |
 | `ReasonerAgent` | `src/agents/reasoner_agent.py` | Filters to N docs, deduplicates semantically, re-ranks with a cross-encoder, merges context |
-| `LocalAnswerAgent` | `src/agents/answer_agent_local.py` | Generates the final answer locally with Gemma 2 2B |
+| `NVIDIAAnswerAgent` | `src/agents/answer_agent_nvidia.py` | Generates the final answer with the NVIDIA cloud model (Persian) |
 | `VectorStoreManager` | `src/core/vector_store.py` | Persistent ChromaDB wrapper (add/search/count) |
 | `NVIDIAEmbeddings` | `src/core/embeddings.py` | Cloud embedding client (NVIDIA API) shared by retrieval and dedup |
 | `RedisCache` | `src/cache/redis_client.py` | Query -> response cache with per-user keys and TTL |
@@ -75,7 +75,7 @@ The system is a **sequential four-agent pipeline** wrapped by a gateway orchestr
 4. **Retriever** - embeds the (possibly enriched) query with the cloud embedding model and searches ChromaDB for the top-K documents (`top_k` from `query.metadata`, default 10). Results are written to `shared_context["retrieved_docs"]`.
 5. **Planner** - reads the retrieved docs. With an API key it asks the Nemotron LLM (structured output, `temperature=0.2`, `max_tokens=200`, 30 s timeout) to output a `PlanOutput`; otherwise it applies length heuristics. The decision is written to `shared_context["num_docs_needed"]`.
 6. **Reasoner** - keeps only the top `num_docs_needed` docs, removes semantic duplicates (cosine > 0.85 on normalized cloud-embedding vectors), re-scores survivors with the cross-encoder, sorts them, and merges the text into `[Document i]: ...` blocks inside a `Context` object.
-7. **Answer** - builds a Gemma-2 chat-template prompt from the merged context (instruction: answer **only** from the context, reply in Persian) and generates up to `MAX_TOKENS` new tokens.
+7. **Answer** - builds an NVIDIA chat prompt (system rules + merged context; instruction: answer **only** from the context, reply in Persian) and generates up to `MAX_TOKENS` new tokens.
 8. **Memory store** - the original query (without context) and the final answer are appended to the session history (trimmed to `MAX_HISTORY`).
 9. **Cache store** - the serialized `AgentResponse` is cached under the original query text with the configured TTL.
 10. **Response** - the final `AgentResponse` is returned as JSON.
@@ -151,8 +151,8 @@ Every stage returns the same envelope, `AgentResponse`, so the orchestrator can 
 | Any agent raises / returns `success=False` | Orchestrator stops the pipeline immediately and returns that error response to the client |
 | Redis unreachable at startup | Cache auto-disables (`enabled=False`); API continues |
 | Redis fails during a get/set | Logged warning, treated as cache miss / skipped |
-| No `OPENROUTER_API_KEY` or LLM call fails | Planner falls back to deterministic rule-based planning (`decision_source="rule_based"`) |
-| Gemma pipeline failed to load | Answer agent returns a **fallback response** (first doc excerpt or a not-found message) with `success=True` |
+| No `NVIDIA_LLM_API_KEY`, LLM timeout, or unparsable reply | Planner falls back to deterministic rule-based planning (`decision_source="rule_based"`) |
+| NVIDIA chat call fails or exceeds the hard cap | Answer agent returns `success=False`; an empty generation becomes the fixed Persian apology |
 | Empty answer generated | Replaced with a fixed Persian apology message |
 | Vector store empty | Retriever returns `[]`; Planner sets `num_docs_needed=0`; Answer replies there is no information |
 | Orchestrator crash | Caught, returns `AgentResponse(agent_name="Gateway", success=False, error=...)` |
@@ -161,7 +161,7 @@ Every stage returns the same envelope, `AgentResponse`, so the orchestrator can 
 
 - FastAPI + Uvicorn: a single async event loop.
 - Blocking stages are offloaded with `asyncio.to_thread`: embedding + vector search (Retriever), dedup embeddings + rerank (Reasoner). Embedding calls are now network I/O against the NVIDIA API.
-- The Answer agent currently calls the HF `pipeline(...)` **synchronously**, which blocks the event loop for the duration of generation (see [Development Guide](development.md), known issue 11).
+- The Answer agent runs the NVIDIA chat call in a worker thread (`asyncio.to_thread`) with a hard `asyncio.wait_for` cap, so the event loop is never blocked and requests cannot hang forever.
 - Conversation memory is plain in-process state (no locks); safe under Uvicorn's default single worker.
 
 ## 8. Design Decisions and Trade-offs
@@ -173,7 +173,7 @@ Every stage returns the same envelope, `AgentResponse`, so the orchestrator can 
 | Rule-based planner fallback | Zero-cost availability | Less nuanced doc-count decisions |
 | Two-stage ranking (embedding + cross-encoder) | Cross-encoders are far more accurate on (query, doc) pairs | Extra CPU latency per doc |
 | Cloud embeddings (NVIDIA API) | No local embedding model; shared client; fast startup | Retrieval/dedup depend on network + NVIDIA rate limits |
-| Local answer model (Gemma 2 2B) | Privacy, zero API cost, good Persian support | Slower on CPU; gated download; fallback path needed |
+| Cloud answer model (NVIDIA Mistral) | No local downloads; strong reasoning via `reasoning_effort` | Latency + API cost; cloud dependency |
 | Cache keyed on raw (normalized) query text per user | Simple, high hit rate for repeated questions | No semantic similarity matching; memory context not part of the key |
 | Memory prepended to the query text | Simple way to give retrieval conversational awareness | Enriched text can dilute the embedding signal |
 | Persistent ChromaDB on disk | Zero-setup, survives restarts | Single-node only; no built-in auth |

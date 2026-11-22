@@ -29,8 +29,7 @@ Current coverage is minimal: `tests/test_models.py` contains 2 unit tests valida
 
 | Script | What it does |
 |--------|--------------|
-| `test_gemma_local.py` | Loads `google/gemma-2-2b-it` directly (pipeline, with an `AutoModelForCausalLM` fallback) and asks for a short Persian sentence. Useful to verify model download, HF access, and RAM (~2 GB). |
-| `test_openrouter.py` | **Misnamed.** Despite the filename it does not call OpenRouter - it defines `PersianPhiAnswerAgent`, an experimental answer agent built on `amirakhlaghiqqq/PersianPhi` (fine-tuned Phi-3.5-mini for Persian, `trust_remote_code=True`). It is not wired into `main.py`; treat it as a reference for swapping answer models. |
+| `test_gemma_local.py` / `test_openrouter.py` | REMOVED - these manual scripts triggered large LLM downloads (Gemma ~1.5 GB / PersianPhi ~7.6 GB), which is no longer permitted. The cloud agents need no local models. |
 
 ## Code Conventions
 
@@ -50,9 +49,8 @@ See the step-by-step at the end of [agents.md](agents.md).
 
 ### Swap the answer LLM
 
-1. Set `ANSWER_MODEL=<hf-id>` (and `DEVICE`, `TEMPERATURE`, `MAX_TOKENS` as needed).
-2. Check `_build_prompt` - the Gemma `<start_of_turn>` template must be replaced for other families (see `test_openrouter.py` for a Phi-3 style `<|user|>` template).
-3. Gated models need a one-time HuggingFace license acceptance + token.
+1. Set `ANSWER_MODEL=<model-id>` (and `TEMPERATURE`, `MAX_TOKENS`, `REASONING_EFFORT` as needed) - the model must be available on the NVIDIA endpoint.
+2. `NVIDIAAnswerAgent` uses a plain system + user chat prompt - adjust `SYSTEM_PROMPT` in `src/agents/answer_agent_nvidia.py` if the new model needs different instructions.
 
 ### Change the embedding model
 
@@ -77,6 +75,14 @@ See the step-by-step at the end of [agents.md](agents.md).
 - Same-origin API calls (no CORS needed): `/v1/embed`, `/v1/chat`, `/health`, `/v1/embed/info`.
 - To extend: edit `index.html` / `styles.css` / `app.js` and refresh the browser - no rebuild.
 
+## Local LLM layer (disabled)
+
+The local Gemma 2 2B answer agent was removed from the active path: large LLM downloads (~1.5 GB+) are not permitted without explicit approval.
+
+- Kept for documentation: `src/agents/answer_agent_local.py` (local Gemma 2, 4-bit attempt, Persian prompt, chunked streaming).
+- The commented block in `main.py` (Step 2.2) shows the exact re-enable steps.
+- To re-enable later as a fallback layer: swap `NVIDIAAnswerAgent` for `LocalAnswerAgent` in `main.py`, restore the `.env` keys (`ANSWER_MODEL=google/gemma-2-2b-it`, `DEVICE=cpu`, `USE_4BIT=True`), and accept the one-time gated HuggingFace download.
+
 ## Known Issues and Gotchas
 
 1. **Committed API key.** The checked-in `.env` contains a real OpenRouter key. Rotate it at OpenRouter, generate a fresh one, and keep it only in a local (gitignored) `.env`. Never paste real keys into docs, chats, or commits.
@@ -88,14 +94,15 @@ See the step-by-step at the end of [agents.md](agents.md).
 6. **Empty placeholder modules.** `src/core/embeddings.py`, `src/core/reranker.py`, `src/memory/session.py`, `src/memory/long_term.py`, `src/evaluation/__init__.py` are empty (see placeholders section above).
 7. **`/v1/chat/stream` loses context.** The route runs the full pipeline, then calls `answer_agent.stream(query, {})` with an **empty** shared context. The streamed answer is generated without the retrieved context (and generation happens twice). Fix: capture the `final_context` from the pipeline run and pass it into `stream(...)`.
 8. **`shared_context["final_docs"]` is clobbered.** `ReasonerAgent` writes a list of doc dicts, but the orchestrator then merges the Reasoner `metadata` (which contains `final_docs` as an int count) over it. Anything reading `final_docs` after the merge sees an `int`. Use `final_context` instead (or rename the metadata key).
-9. **Answer generation blocks the event loop.** `LocalAnswerAgent.process` calls the HF `pipeline(...)` synchronously (no `asyncio.to_thread`), stalling all other requests during generation. Wrap it like the Retriever/Reasoner do.
+9. **(RESOLVED)** The cloud `NVIDIAAnswerAgent` runs the chat call in a worker thread (`asyncio.to_thread`) with a hard `asyncio.wait_for` cap, so the event loop is no longer blocked and requests cannot hang forever.
 10. **Streaming is chunked, not token-level.** `stream()` generates the full text first, then slices it into 10-char pieces.
 11. **In-process conversation memory.** History lives in one Python process: it is lost on restart and not shared across Uvicorn workers. With `--workers > 1` users will see amnesia. The `long_term.py`/`session.py` placeholders are the natural place for a Redis-backed fix.
 12. **`clear_memory()` cannot clear all sessions.** With `session_id=None` it returns `False` by design; only per-session clearing works.
 13. **Redis `clear()` uses `KEYS`.** Acceptable for small deployments; prefer `SCAN` under load.
 14. **No API authentication.** The service has no auth, CORS, or rate limiting - do not expose it publicly without adding them.
-15. **4-bit quantization is a no-op on CPU.** `bitsandbytes` 4-bit targets CUDA; on CPU the code logs a warning and falls back to full precision (`USE_4BIT=True` is harmless but ineffective).
+15. **(OBSOLETE)** The local Gemma 4-bit path was removed together with the local LLM layer; `bitsandbytes` was dropped from the requirements.
 16. **Embeddings are a hard cloud dependency.** Retrieval and dedup embeddings call the NVIDIA API (`nvidia/nemotron-3.5-embed-8b` at `integrate.api.nvidia.com`): missing `NVIDIA_API_KEY`, network issues, or rate limits (HTTP 429) fail the request. The client sends one text per request (the endpoint rejects multi-text batches with HTTP 422), retries with exponential backoff, uses `input_type=query` for searches / `passage` for documents, and L2-normalizes vectors client-side. After changing `EMBEDDING_MODEL`, rebuild the index (delete `data/chroma_db`, re-ingest).
+17. **`langchain-openai` hard-crashes on Python 3.14.** Importing/using `ChatOpenAI` (the pydantic-v1 compatibility layer) kills the interpreter without a traceback in this environment. `PlannerAgent` therefore uses the OpenAI SDK directly with a JSON structured-output prompt - do not re-introduce LangChain chat models here. `langchain-openai` remains in the freeze only as an unused transitive pin.
 
 ## Security Checklist
 
