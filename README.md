@@ -11,7 +11,7 @@ A production-ready **Multi-Agent Retrieval-Augmented Generation (RAG)** system b
 
 ## Documentation
 
-Complete, up-to-date documentation for every module lives in the [docs/](docs/) folder. Start with the [documentation index](docs/README.md).
+Complete, up-to-date documentation for every module lives in the [docs/](docs/) folder. Start with the [project overview](docs/PROJECT_OVERVIEW.md), then the [documentation index](docs/README.md).
 
 ## Table of Contents
 

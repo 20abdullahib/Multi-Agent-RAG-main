@@ -17,6 +17,7 @@ The system ships with Redis response caching, in-process conversation memory, Se
 
 | # | Document | What it covers |
 |---|----------|----------------|
+| 0 | [Project Overview](PROJECT_OVERVIEW.md) | **Start here** - the mission, the problem, and how the pieces fit |
 | 1 | [Getting Started](getting-started.md) | Prerequisites, installation, first run, troubleshooting |
 | 2 | [Architecture](architecture.md) | System design, agent pipeline, request lifecycle, data contracts |
 | 3 | [Configuration](configuration.md) | Every environment variable, model reference, tuning tips |
