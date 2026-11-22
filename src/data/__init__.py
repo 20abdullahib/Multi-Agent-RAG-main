@@ -1,0 +1,1 @@
+# src/data package: connectors to external data sources (Supabase, APIs).

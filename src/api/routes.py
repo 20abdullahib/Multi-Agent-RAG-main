@@ -4,12 +4,13 @@ API routes for the Multi-Agent RAG system.
 Includes standard chat endpoint and SSE streaming endpoint.
 """
 
+import asyncio
 import logging
 import time
-from typing import Optional, List
+from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, HTTPException, status
 
-from src.models.schemas import Query, AgentResponse, EmbedRequest, EmbedResponse
+from src.models.schemas import Query, AgentResponse, EmbedRequest, EmbedResponse, MarketAskRequest
 from src.core.orchestrator import GatewayOrchestrator
 from src.api.streaming import create_sse_stream
 from src.core.embeddings import NVIDIAEmbeddings
@@ -30,6 +31,16 @@ def set_embeddings(emb: NVIDIAEmbeddings) -> None:
     """Dependency injection: set the shared cloud embeddings client (called once at startup)."""
     global _embeddings
     _embeddings = emb
+
+
+# Global Market RAG instance (set in main.py)
+_market_rag = None
+
+
+def set_market_rag(rag) -> None:
+    """Dependency injection: set the Market RAG instance (called once at startup)."""
+    global _market_rag
+    _market_rag = rag
 
 
 def set_orchestrator(orch: GatewayOrchestrator) -> None:
@@ -205,3 +216,83 @@ async def embed_endpoint(payload: EmbedRequest) -> EmbedResponse:
         latency_ms=latency_ms,
         embeddings=vectors,
     )
+
+# ----------------------------------------------------------------------
+# Market RAG (Supabase jobs -> local index -> NVIDIA answers)
+# ----------------------------------------------------------------------
+@router.get("/market/status")
+async def market_status():
+    """Market RAG status: indexed jobs, models, readiness."""
+    if _market_rag is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Market RAG is not initialized. Check the SUPABASE_* settings.",
+        )
+    return _market_rag.status()
+
+
+@router.post("/market/rebuild",
+             summary="Fetch jobs from Supabase and (re)build the market index")
+async def market_rebuild(payload: Optional[Dict[str, Any]] = None):
+    """
+    Rebuild the market vector index from the Supabase `jobs` table.
+
+    Body (optional): {"limit": 100, "reset": false}
+    Incremental by default - only new or changed jobs are re-embedded.
+    """
+    if _market_rag is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Market RAG is not initialized. Check the SUPABASE_* settings.",
+        )
+    payload = payload or {}
+    limit = payload.get("limit")
+    reset = bool(payload.get("reset", False))
+    try:
+        result = await asyncio.wait_for(
+            asyncio.to_thread(_market_rag.build_index, limit, reset),
+            timeout=600,
+        )
+    except asyncio.TimeoutError:
+        raise HTTPException(
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            detail="Index build timed out.",
+        )
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Index build failed: {e}",
+        )
+    return result
+
+
+@router.post("/market/ask",
+             summary="Ask the market: answer from Supabase jobs with [job_id] citations")
+async def market_ask(payload: MarketAskRequest):
+    """
+    Answer a market question in Arabic or English from the indexed job posts.
+    Always returns the sources ([job_id] + metadata) behind the answer.
+    """
+    if _market_rag is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Market RAG is not initialized. Check the SUPABASE_* settings.",
+        )
+    try:
+        result = await asyncio.wait_for(
+            asyncio.to_thread(
+                _market_rag.ask_market, payload.question, payload.history, payload.k
+            ),
+            timeout=180,
+        )
+    except asyncio.TimeoutError:
+        raise HTTPException(
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            detail="Market answer timed out.",
+        )
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Market answer failed: {e}",
+        )
+    return result

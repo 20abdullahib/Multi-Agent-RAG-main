@@ -150,6 +150,17 @@ class EmbedRequest(BaseModel):
         return self
 
 
+class MarketAskRequest(BaseModel):
+    """Request body for POST /v1/market/ask."""
+    question: str = Field(..., min_length=1, max_length=2000,
+                          description="Market question in Arabic or English.")
+    history: Optional[List[Dict[str, str]]] = Field(
+        default=None,
+        description="Optional conversation history: [{role: user|assistant, content: ...}]."
+    )
+    k: int = Field(default=5, ge=1, le=20,
+                   description="How many job posts to retrieve as context.")
+
 class EmbedResponse(BaseModel):
     """Response body for POST /v1/embed."""
     model: str = Field(..., description="Cloud embedding model ID (NVIDIA API).")

@@ -1,0 +1,324 @@
+"""
+Market RAG: connects the Supabase `jobs` table to the retrieval + LLM stack.
+
+Flow:
+1. build_index(): fetch jobs from Supabase, embed new/changed ones with the
+   shared NVIDIA cloud embeddings, and index them in a dedicated local
+   ChromaDB collection (`market_jobs` at ./data/chroma_market).
+2. ask_market(): embed the question, retrieve the top-k jobs, build a context
+   of job cards, and answer with the NVIDIA chat model - always citing the
+   job_ids used and never inventing jobs.
+
+The database stays the source of truth; the local index is derived and can be
+rebuilt at any time without code changes. Embedding is one request per text
+(the NVIDIA endpoint rejects multi-text batches), and a manifest file makes
+rebuilds incremental: only new or changed jobs are re-embedded.
+"""
+
+import hashlib
+import json
+import logging
+import os
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+from openai import OpenAI
+
+from src.core.vector_store import VectorStoreManager
+
+logger = logging.getLogger(__name__)
+
+DEFAULT_MARKET_MODEL = "mistralai/mistral-large-4-1t-a52b"
+DEFAULT_BASE_URL = "https://integrate.api.nvidia.com/v1"
+
+MARKET_SYSTEM_PROMPT = (
+    "You are a freelance-market analyst. Answer the user's question using ONLY "
+    "the job posts provided in the context. Cite every job you used as [job_id] "
+    "inside the answer. If the provided jobs do not contain the answer, say so "
+    "plainly - never invent jobs, budgets, skills, or dates. Respond in the same "
+    "language as the user's question (Arabic or English)."
+)
+
+
+class MarketRAG:
+    """
+    Retrieval-augmented market Q&A over the Supabase `jobs` table.
+
+    - Index: dedicated persistent ChromaDB collection, embeddings injected
+      (shared NVIDIA cloud client).
+    - Answers: NVIDIA chat model with job-card context, [job_id] citations,
+      bilingual (Arabic/English), conversation history supported.
+    """
+
+    def __init__(
+        self,
+        jobs_client,
+        embeddings,
+        llm_api_key: Optional[str] = None,
+        llm_base_url: str = DEFAULT_BASE_URL,
+        llm_model: str = DEFAULT_MARKET_MODEL,
+        persist_directory: str = "./data/chroma_market",
+        collection_name: str = "market_jobs",
+        k_default: int = 5,
+        llm_timeout: float = 120.0,
+        reasoning_effort: str = "low",
+    ):
+        """
+        Args:
+            jobs_client: A SupabaseJobsClient (or anything with fetch_jobs()).
+            embeddings: Shared embedding client (NVIDIAEmbeddings).
+            llm_api_key: NVIDIA API key for answers. Falls back to NVIDIA_LLM_API_KEY.
+            llm_base_url / llm_model: NVIDIA chat endpoint and model.
+            persist_directory: Local ChromaDB directory for the market index.
+            collection_name: Chroma collection name.
+            k_default: Default number of jobs retrieved per question.
+            llm_timeout: Per-request LLM timeout in seconds.
+            reasoning_effort: Reasoning effort hint ("low" keeps market answers fast).
+        """
+        self.jobs_client = jobs_client
+        self.embeddings = embeddings
+        self.k_default = k_default
+        self.persist_directory = Path(persist_directory)
+        self.collection_name = collection_name
+        self.llm_model = llm_model
+        self.llm_timeout = llm_timeout
+        self.reasoning_effort = reasoning_effort
+
+        # Answer LLM (optional: without a key, ask_market still returns sources)
+        llm_key = llm_api_key or os.getenv("NVIDIA_LLM_API_KEY")
+        self._llm = None
+        if llm_key:
+            self._llm = OpenAI(
+                api_key=llm_key,
+                base_url=llm_base_url,
+                timeout=llm_timeout,
+                max_retries=0,  # deterministic timing; failures surface immediately
+            )
+        else:
+            logger.warning("MarketRAG: no NVIDIA_LLM_API_KEY - answers will return sources only.")
+
+        # Dedicated persistent index (separate from the generic rag_documents)
+        self._store = VectorStoreManager(
+            persist_directory=persist_directory,
+            collection_name=collection_name,
+            embeddings=embeddings,
+            reset_db=False,
+        )
+
+        # Manifest: job_id -> md5(job text); makes rebuilds incremental
+        self._manifest_path = self.persist_directory / "manifest.json"
+        self._manifest: Dict[str, str] = {}
+        if self._manifest_path.exists():
+            try:
+                self._manifest = json.loads(self._manifest_path.read_text(encoding="utf-8"))
+            except Exception as e:
+                logger.warning("MarketRAG: manifest unreadable (%s) - starting fresh.", e)
+                self._manifest = {}
+
+        logger.info(
+            "MarketRAG: ready (indexed=%s, model=%s, dir=%s).",
+            self._store.count(),
+            self.llm_model,
+            self.persist_directory,
+        )
+
+    # ------------------------------------------------------------------
+    # Indexing
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _job_text(job: Dict[str, Any]) -> str:
+        """Build the embeddable text for one job."""
+        skills = ", ".join(job.get("skills") or [])
+        parts = [job.get("title") or ""]
+        if job.get("description"):
+            parts.append(str(job["description"])[:2000])
+        if skills:
+            parts.append(f"Skills: {skills}")
+        if job.get("client_country"):
+            parts.append(f"Client country: {job['client_country']}")
+        return "\n".join(p for p in parts if p).strip()
+
+    @staticmethod
+    def _job_meta(job: Dict[str, Any]) -> Dict[str, Any]:
+        """Chroma-safe metadata for one job (no None values)."""
+
+        def s(value: Any, limit: int = 300) -> str:
+            return "" if value is None else str(value)[:limit]
+
+        budget = job.get("budget_usd")
+        return {
+            "job_id": s(job.get("job_id")),
+            "source": s(job.get("source")),
+            "title": s(job.get("title")),
+            "language": s(job.get("language")),
+            "budget_usd": float(budget) if isinstance(budget, (int, float)) else 0.0,
+            "pay_type": s(job.get("pay_type")),
+            "client_country": s(job.get("client_country")),
+            "posted_date": s(job.get("posted_date")),
+            "job_url": s(job.get("job_url")),
+        }
+
+    def build_index(self, data: Optional[List[Dict[str, Any]]] = None,
+                    limit: Optional[int] = None, reset: bool = False) -> Dict[str, Any]:
+        """
+        Fetch jobs and index the new/changed ones.
+
+        Args:
+            data: Pre-fetched shared-format jobs (skips the Supabase fetch).
+            limit: Optional cap on fetched rows.
+            reset: True = wipe the local index and start fresh.
+
+        Returns:
+            {fetched, embedded, unchanged, total_indexed}
+        """
+        if reset:
+            logger.warning("MarketRAG: resetting index at %s...", self.persist_directory)
+            self._store = VectorStoreManager(
+                persist_directory=str(self.persist_directory),
+                collection_name=self.collection_name,
+                embeddings=self.embeddings,
+                reset_db=True,
+            )
+            self._manifest = {}
+
+        jobs = data if data is not None else self.jobs_client.fetch_jobs(limit=limit)
+
+        to_add: List[Dict[str, Any]] = []
+        changed_ids: List[str] = []
+        embedded = 0
+        unchanged = 0
+
+        for job in jobs:
+            jid = str(job.get("job_id") or "")
+            if not jid:
+                continue
+            text = self._job_text(job)
+            digest = hashlib.md5(text.encode("utf-8")).hexdigest()
+            if self._manifest.get(jid) == digest:
+                unchanged += 1
+                continue
+            if jid in self._manifest:
+                changed_ids.append(jid)
+            to_add.append({"id": jid, "text": text, "metadata": self._job_meta(job)})
+            self._manifest[jid] = digest
+
+        if changed_ids:
+            try:
+                self._store.vector_store.delete(ids=changed_ids)
+            except Exception as e:
+                logger.warning("MarketRAG: could not delete changed ids: %s", e)
+
+        total_new = len(to_add)
+        for i, doc in enumerate(to_add, 1):
+            # One embedding request per text (NVIDIA rejects multi-text batches).
+            self._store.add_documents([doc])
+            embedded += 1
+            if i % 25 == 0 or i == total_new:
+                logger.info("MarketRAG: embedded %s/%s new job(s)...", i, total_new)
+
+        self._manifest_path.parent.mkdir(parents=True, exist_ok=True)
+        self._manifest_path.write_text(
+            json.dumps(self._manifest, ensure_ascii=False), encoding="utf-8"
+        )
+
+        result = {
+            "fetched": len(jobs),
+            "embedded": embedded,
+            "unchanged": unchanged,
+            "total_indexed": self._store.count(),
+        }
+        logger.info("MarketRAG: build_index done %s", result)
+        return result
+
+    def _ensure_index(self) -> None:
+        """Build the index on first use if it is still empty."""
+        if self._store.count() == 0:
+            logger.info("MarketRAG: empty index - building from Supabase...")
+            self.build_index()
+
+    # ------------------------------------------------------------------
+    # Asking
+    # ------------------------------------------------------------------
+    def ask_market(self, question: str, history: Optional[List[Dict[str, str]]] = None,
+                   k: Optional[int] = None) -> Dict[str, Any]:
+        """
+        Answer a market question from the indexed job posts.
+
+        Returns:
+            {answer, sources: [...], retrieved: n}
+        """
+        self._ensure_index()
+        top_k = k or self.k_default
+        hits = self._store.search(question, top_k=top_k)
+
+        context_blocks: List[str] = []
+        sources: List[Dict[str, Any]] = []
+        for doc in hits:
+            meta = doc.metadata or {}
+            jid = meta.get("job_id", doc.id)
+            context_blocks.append(
+                f"[{jid}] {meta.get('title', '')}\n"
+                f"source={meta.get('source', '')} | language={meta.get('language', '')} | "
+                f"budget_usd={meta.get('budget_usd', '')} | pay_type={meta.get('pay_type', '')} | "
+                f"client_country={meta.get('client_country', '')} | posted={meta.get('posted_date', '')}\n"
+                f"{doc.text[:800]}"
+            )
+            sources.append({
+                "job_id": jid,
+                "title": meta.get("title", ""),
+                "source": meta.get("source", ""),
+                "language": meta.get("language", ""),
+                "budget_usd": meta.get("budget_usd"),
+                "pay_type": meta.get("pay_type", ""),
+                "client_country": meta.get("client_country", ""),
+                "posted_date": meta.get("posted_date", ""),
+                "job_url": meta.get("job_url", ""),
+                "relevance": round(doc.score or 0.0, 4),
+            })
+        context_text = "\n\n".join(context_blocks) if context_blocks else "No job posts available."
+
+        messages: List[Dict[str, str]] = [{"role": "system", "content": MARKET_SYSTEM_PROMPT}]
+        for h in (history or [])[-6:]:
+            role = h.get("role")
+            content = h.get("content")
+            if role in ("user", "assistant") and content:
+                messages.append({"role": role, "content": str(content)[:2000]})
+        messages.append({
+            "role": "user",
+            "content": f"Job posts:\n{context_text}\n\nQuestion: {question}",
+        })
+
+        if self._llm is None:
+            return {
+                "answer": "LLM is not configured (NVIDIA_LLM_API_KEY missing). "
+                          "Here are the retrieved job posts:",
+                "sources": sources,
+                "retrieved": len(sources),
+            }
+
+        response = self._llm.chat.completions.create(
+            model=self.llm_model,
+            messages=messages,
+            max_tokens=2048,
+            temperature=0.3,
+            extra_body={"reasoning_effort": self.reasoning_effort},
+        )
+        answer = (response.choices[0].message.content or "").strip()
+        return {
+            "answer": answer or "No answer was generated.",
+            "sources": sources,
+            "retrieved": len(sources),
+        }
+
+    # ------------------------------------------------------------------
+    # Status
+    # ------------------------------------------------------------------
+    def status(self) -> Dict[str, Any]:
+        """Current market RAG status (for /v1/market/status)."""
+        return {
+            "ready": self._llm is not None,
+            "indexed": self._store.count(),
+            "llm_model": self.llm_model,
+            "embedding_model": getattr(self.embeddings, "model_name", "nvidia/nemotron-3.5-embed-8b"),
+            "persist_directory": str(self.persist_directory),
+        }

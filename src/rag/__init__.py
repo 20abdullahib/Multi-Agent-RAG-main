@@ -1,0 +1,1 @@
+# src/rag package: market RAG (Supabase jobs -> vector index -> cited answers).

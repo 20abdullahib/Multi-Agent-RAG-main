@@ -1,0 +1,112 @@
+"""
+Supabase REST client for the `jobs` table (market data source of truth).
+
+Reads rows via PostgREST using the project URL + publishable key:
+    GET {SUPABASE_URL}/rest/v1/jobs?select=...&order=created_at.desc
+
+This client is READ-ONLY: the table is filled by the data collector
+(Task 1); this module only fetches rows so the RAG layer can index and
+answer from them. Row -> shared job format mapping happens here so every
+other module can ignore storage details.
+"""
+
+import logging
+import os
+from typing import Any, Dict, List, Optional
+
+import requests
+
+logger = logging.getLogger(__name__)
+
+JOB_COLUMNS = (
+    "job_id,source,title,description,skills,budget_usd,pay_type,"
+    "client_country,posted_date,language,job_url,created_at"
+)
+
+
+class SupabaseJobsClient:
+    """Read-only REST access to the Supabase `jobs` table."""
+
+    def __init__(self, url: Optional[str] = None, api_key: Optional[str] = None, table: str = "jobs"):
+        """
+        Args:
+            url: Supabase project URL. Falls back to SUPABASE_URL env var.
+            api_key: Publishable (anon) key. Falls back to SUPABASE_PUBLISHABLE_KEY env var.
+            table: Table name (default: "jobs").
+        """
+        self.url = (url or os.getenv("SUPABASE_URL") or "").rstrip("/")
+        self.api_key = api_key or os.getenv("SUPABASE_PUBLISHABLE_KEY")
+        if not self.url or not self.api_key:
+            raise ValueError(
+                "SupabaseJobsClient requires SUPABASE_URL and "
+                "SUPABASE_PUBLISHABLE_KEY in the environment."
+            )
+        self.table = table
+
+    def _headers(self) -> Dict[str, str]:
+        return {
+            "apikey": self.api_key,
+            "Authorization": f"Bearer {self.api_key}",
+            "Accept": "application/json",
+        }
+
+    def fetch_jobs(self, limit: Optional[int] = None, page_size: int = 500) -> List[Dict[str, Any]]:
+        """
+        Fetch job rows (newest first) with offset pagination.
+
+        Args:
+            limit: Optional maximum number of rows to fetch (None = all).
+            page_size: Rows per request (PostgREST caps at 1000).
+
+        Returns:
+            List of shared-format job dicts:
+            {job_id, source, title, description, skills, budget_usd,
+             pay_type, client_country, posted_date, language, job_url}
+        """
+        rows: List[Dict[str, Any]] = []
+        offset = 0
+        while True:
+            response = requests.get(
+                f"{self.url}/rest/v1/{self.table}",
+                headers=self._headers(),
+                params={
+                    "select": JOB_COLUMNS,
+                    "order": "created_at.desc",
+                    "limit": page_size,
+                    "offset": offset,
+                },
+                timeout=30,
+            )
+            response.raise_for_status()
+            batch = response.json()
+            rows.extend(batch)
+            if len(batch) < page_size or (limit is not None and len(rows) >= limit):
+                break
+            offset += page_size
+        if limit is not None:
+            rows = rows[:limit]
+        logger.info("SupabaseJobsClient: fetched %s job row(s).", len(rows))
+        return [self._to_shared(row) for row in rows]
+
+    @staticmethod
+    def _to_shared(row: Dict[str, Any]) -> Dict[str, Any]:
+        """Map a raw `jobs` row to the shared job format used across the project."""
+        budget = row.get("budget_usd")
+        try:
+            budget = round(float(budget), 2) if budget is not None else None
+        except (TypeError, ValueError):
+            budget = None
+        skills = row.get("skills") or []
+        return {
+            "job_id": row.get("job_id"),
+            "source": row.get("source"),
+            "title": row.get("title") or "",
+            "description": row.get("description") or "",
+            "skills": list(skills),
+            "budget_usd": budget,
+            "pay_type": row.get("pay_type"),
+            "client_country": row.get("client_country"),
+            "posted_date": str(row.get("posted_date")) if row.get("posted_date") else None,
+            "language": row.get("language"),
+            "job_url": row.get("job_url"),
+        }

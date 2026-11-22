@@ -91,7 +91,7 @@ except Exception as e:
 # ----- Import API Routes -----
 print("📦 Importing API routes...")
 try:
-    from src.api.routes import router as rag_router, set_orchestrator, set_embeddings
+    from src.api.routes import router as rag_router, set_orchestrator, set_embeddings, set_market_rag
 
     print("✅ API routes imported.")
 except Exception as e:
@@ -272,6 +272,18 @@ try:
 except Exception as e:
     logger.error(f"Failed to inject embeddings: {e}")
     sys.exit(1)
+
+# ----- Step 2.7: Market RAG (Supabase jobs -> local index -> NVIDIA answers) -----
+try:
+    from src.data.supabase_jobs import SupabaseJobsClient
+    from src.rag.market_rag import MarketRAG
+
+    jobs_client = SupabaseJobsClient()
+    market_rag = MarketRAG(jobs_client=jobs_client, embeddings=embeddings)
+    set_market_rag(market_rag)
+    logger.info("Market RAG initialized (index builds lazily on first ask, or via /v1/market/rebuild).")
+except Exception as e:
+    logger.warning("Market RAG not initialized: %s. /v1/market/* endpoints will return 503.", e)
 
 # ----------------------------------------------------------------------
 # 3. Register API Routes
