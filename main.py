@@ -144,6 +144,16 @@ except Exception as e:
     logger.error(f"❌ Failed to initialize Vector Store: {e}")
     sys.exit(1)
 
+# ----- Step 2.1b: Auto-ingest sample documents when the chat index is empty -----
+auto_ingest = os.getenv("AUTO_INGEST_SAMPLE", "true").strip().lower() in ("1", "true", "yes", "on")
+if auto_ingest and vector_store.count() == 0:
+    try:
+        from src.data.sample_jobs import SAMPLE_DOCS
+        vector_store.add_documents(SAMPLE_DOCS)
+        logger.info("Auto-ingested %s sample document(s) into the vector store.", len(SAMPLE_DOCS))
+    except Exception as e:
+        logger.warning("Auto-ingest of sample documents failed: %s. Chat may return empty results.", e)
+
 # ----- Step 2.2: Instantiate Agents -----
 logger.info("🤖 Initializing Agents...")
 

@@ -38,6 +38,13 @@ Every runtime knob in the Multi-Agent RAG system, where it is read, and what it 
 | `EMBEDDING_MODEL` | `nvidia/nemotron-3.5-embed-8b` | Cloud embedding model (NVIDIA API) used by both the `VectorStoreManager` (retrieval) and the `Reasoner` (dedup). `main.py` wires it to both and shares one client |
 | `CROSS_ENCODER_MODEL` | `cross-encoder/ms-marco-MiniLM-L-6-v2` | Cross-encoder used for re-ranking |
 
+### Index Maintenance
+
+| Variable | Default (in code) | Description |
+|----------|-------------------|-------------|
+| `AUTO_REBUILD_INDEX` | `True` | On an embedding-dimension mismatch (e.g. after switching the embedding model), wipe and recreate the affected local Chroma index automatically. Set `False` to get a loud error instead |
+| `AUTO_INGEST_SAMPLE` | `True` | When the chat index is empty (e.g. right after an auto-rebuild), re-ingest the built-in 6 sample documents so Chat works immediately |
+
 ### Memory
 
 | Variable | Default (in code) | Description |

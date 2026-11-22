@@ -1,5 +1,6 @@
 
 import logging
+import os
 import shutil
 from pathlib import Path
 from typing import List, Dict, Any, Optional
@@ -79,6 +80,10 @@ class VectorStoreManager:
 
         logger.info(f"ChromaDB initialized. Current document count: {self.count()}")
 
+        # ----- Dimension compatibility guard (auto-rebuild on model switch) -----
+        self.auto_rebuild = self._env_flag("AUTO_REBUILD_INDEX", True)
+        self._check_dimension_compatibility()
+
     # ----- NEW: Property to maintain backward compatibility with existing code -----
     @property
     def db_path(self) -> Path:
@@ -87,6 +92,80 @@ class VectorStoreManager:
         This allows code that expects 'db_path' to work without changes.
         """
         return self.persist_directory
+
+    @staticmethod
+    def _env_flag(name: str, default: bool) -> bool:
+        """Read a boolean env var (1/true/yes/on)."""
+        return os.getenv(name, str(default)).strip().lower() in ("1", "true", "yes", "on")
+
+    def _stored_embedding_dimension(self) -> Optional[int]:
+        """Dimension of the vectors already stored in the collection (None if empty)."""
+        collection = self.vector_store._collection
+        if collection.count() == 0:
+            return None
+        data = collection.get(limit=1, include=["embeddings"])
+        embeddings = data.get("embeddings")
+        if embeddings is None or len(embeddings) == 0:
+            return None
+        return int(len(embeddings[0]))
+
+    def _check_dimension_compatibility(self) -> None:
+        """
+        Detect a stale index built with a different embedding model.
+
+        Compares the dimension of the stored vectors with a fresh query
+        embedding. On mismatch:
+          - AUTO_REBUILD_INDEX=true  -> wipe and recreate the (empty) index;
+            callers are expected to re-ingest documents (main.py auto-ingests
+            the built-in sample documents when AUTO_INGEST_SAMPLE=true).
+          - AUTO_REBUILD_INDEX=false -> raise a loud RuntimeError instead.
+        """
+        try:
+            stored_dim = self._stored_embedding_dimension()
+            if stored_dim is None:
+                return  # empty collection - nothing to compare
+            probe = self.embeddings.embed_query("dimension compatibility probe")
+            current_dim = len(probe)
+            if current_dim == stored_dim:
+                return
+            message = (
+                f"Embedding dimension mismatch: index '{self.collection_name}' holds "
+                f"{stored_dim}-dim vectors but the current embedding model produces "
+                f"{current_dim}-dim vectors."
+            )
+            if not self.auto_rebuild:
+                raise RuntimeError(
+                    message
+                    + " Set AUTO_REBUILD_INDEX=true (or delete "
+                    + str(self.persist_directory)
+                    + ") to rebuild the index."
+                )
+            logger.warning(
+                "%s AUTO_REBUILD_INDEX=true -> wiping and recreating the index at %s. "
+                "Documents must be re-ingested (main.py auto-ingests the sample docs).",
+                message,
+                self.persist_directory,
+            )
+            # Delete the collection through the OPEN client - rmtree would fail
+            # on Windows while Chroma still holds data_level0.bin open.
+            try:
+                self.client.delete_collection(self.collection_name)
+            except Exception as del_err:
+                logger.warning("VectorStoreManager: delete_collection failed: %s", del_err)
+            self.vector_store = Chroma(
+                collection_name=self.collection_name,
+                embedding_function=self.embeddings,
+                client=self.client,
+            )
+            logger.info(
+                "VectorStoreManager: index rebuilt (empty). Current document count: %s",
+                self.count(),
+            )
+        except RuntimeError:
+            raise
+        except Exception as e:
+            # Never crash startup because of the guard (e.g. embeddings API down)
+            logger.warning("VectorStoreManager: dimension check skipped: %s", e)
 
     def add_documents(self, documents: List[Dict[str, Any]]) -> None:
         """
