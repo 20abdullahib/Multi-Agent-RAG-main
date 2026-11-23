@@ -19,6 +19,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -32,11 +33,11 @@ DEFAULT_MARKET_MODEL = "mistralai/mistral-large-4-1t-a52b"
 DEFAULT_BASE_URL = "https://integrate.api.nvidia.com/v1"
 
 MARKET_SYSTEM_PROMPT = (
-    "You are a freelance-market analyst. Answer the user's question using ONLY "
-    "the job posts provided in the context. Cite every job you used as [job_id] "
-    "inside the answer. If the provided jobs do not contain the answer, say so "
-    "plainly - never invent jobs, budgets, skills, or dates. Respond in the same "
-    "language as the user's question (Arabic or English)."
+    "You are a freelance-market analyst assistant for freelancers.\n"
+    "'RULE 1 (highest priority): Respond in the SAME language as the user's question. An English question gets an English answer; an Arabic question gets an Arabic answer. Never mix languages.\n"
+    "Use ONLY the job posts provided in the context. Cite every job you use as [job_id] inside the answer.\n"
+    "If the user mentions a profession, role, or type of work (for example 'architectural designer' or 'logo design'), treat it as a job search: present the most relevant matching job posts from the context with their job_id, title, budget, pay type, and link, and briefly explain why each fits.\n"
+    "Only say that nothing was found if NO job post in the context is relevant - never invent jobs, budgets, skills, or dates."
 )
 
 
@@ -59,7 +60,7 @@ class MarketRAG:
         llm_model: str = DEFAULT_MARKET_MODEL,
         persist_directory: str = "./data/chroma_market",
         collection_name: str = "market_jobs",
-        k_default: int = 5,
+        k_default: int = 8,
         llm_timeout: float = 120.0,
         reasoning_effort: str = "low",
     ):
@@ -71,13 +72,14 @@ class MarketRAG:
             llm_base_url / llm_model: NVIDIA chat endpoint and model.
             persist_directory: Local ChromaDB directory for the market index.
             collection_name: Chroma collection name.
-            k_default: Default number of jobs retrieved per question.
+            k_default: Default number of jobs retrieved per question (8).
             llm_timeout: Per-request LLM timeout in seconds.
             reasoning_effort: Reasoning effort hint ("low" keeps market answers fast).
         """
         self.jobs_client = jobs_client
         self.embeddings = embeddings
         self.k_default = k_default
+        self.auto_sync = os.getenv("MARKET_AUTO_SYNC", "true").strip().lower() in ("1", "true", "yes", "on")
         self.persist_directory = Path(persist_directory)
         self.collection_name = collection_name
         self.llm_model = llm_model
@@ -236,6 +238,41 @@ class MarketRAG:
             logger.info("MarketRAG: empty index - building from Supabase...")
             self.build_index()
 
+    def _sync_index(self) -> None:
+        """Index any jobs that arrived in the DB after the last build."""
+        try:
+            total = self.jobs_client.count_jobs()
+        except Exception as e:
+            logger.warning("MarketRAG: sync check failed (count_jobs): %s", e)
+            return
+        indexed = self._store.count()
+        if total <= indexed:
+            return
+        logger.info("MarketRAG: %s DB row(s) vs %s indexed - syncing new jobs...", total, indexed)
+        self.build_index()
+
+    @staticmethod
+    def _extract_keywords(question: str) -> List[str]:
+        """Simple keyword extraction for the DB keyword-search channel."""
+        stop = {
+            "the", "and", "for", "with", "this", "that", "want", "talk", "help",
+            "can", "you", "your", "about", "from", "into", "would", "could",
+            "should", "have", "has", "are", "was", "will", "who", "what", "when",
+            "how", "why", "job", "jobs", "work", "need", "looking", "like",
+            "some", "any", "get", "give", "make", "using", "use", "apply",
+            "there", "does", "did", "much", "many", "more", "most",
+        }
+        keywords: List[str] = []
+        for tok in re.findall(r"[A-Za-z0-9]{3,}", question):
+            low = tok.lower()
+            if low in stop:
+                continue
+            if low not in keywords:
+                keywords.append(low)
+            if low.endswith("s") and len(low) > 3 and low[:-1] not in keywords:
+                keywords.append(low[:-1])
+        return keywords[:6]
+
     # ------------------------------------------------------------------
     # Asking
     # ------------------------------------------------------------------
@@ -247,23 +284,22 @@ class MarketRAG:
         Returns:
             {answer, sources: [...], retrieved: n}
         """
-        self._ensure_index()
+        if self.auto_sync:
+            self._sync_index()
+        else:
+            self._ensure_index()
         top_k = k or self.k_default
-        hits = self._store.search(question, top_k=top_k)
 
-        context_blocks: List[str] = []
-        sources: List[Dict[str, Any]] = []
-        for doc in hits:
+        # ---- channel 1: semantic search over the local index ----
+        cards: List[Dict[str, Any]] = []
+        seen_ids = set()
+        for doc in self._store.search(question, top_k=top_k):
             meta = doc.metadata or {}
-            jid = meta.get("job_id", doc.id)
-            context_blocks.append(
-                f"[{jid}] {meta.get('title', '')}\n"
-                f"source={meta.get('source', '')} | language={meta.get('language', '')} | "
-                f"budget_usd={meta.get('budget_usd', '')} | pay_type={meta.get('pay_type', '')} | "
-                f"client_country={meta.get('client_country', '')} | posted={meta.get('posted_date', '')}\n"
-                f"{doc.text[:800]}"
-            )
-            sources.append({
+            jid = str(meta.get("job_id", doc.id))
+            if jid in seen_ids:
+                continue
+            seen_ids.add(jid)
+            cards.append({
                 "job_id": jid,
                 "title": meta.get("title", ""),
                 "source": meta.get("source", ""),
@@ -274,9 +310,59 @@ class MarketRAG:
                 "posted_date": meta.get("posted_date", ""),
                 "job_url": meta.get("job_url", ""),
                 "relevance": round(doc.score or 0.0, 4),
+                "via": "semantic",
+                "text": doc.text,
             })
-        context_text = "\n\n".join(context_blocks) if context_blocks else "No job posts available."
 
+        # ---- channel 2: keyword search straight against Supabase ----
+        keywords = self._extract_keywords(question)
+        if keywords and self.jobs_client is not None:
+            try:
+                rows = self.jobs_client.search_jobs(keywords, limit=top_k)
+            except Exception as e:
+                logger.warning("MarketRAG: keyword search failed: %s", e)
+                rows = []
+            for row in rows:
+                jid = str(row.get("job_id") or "")
+                if not jid or jid in seen_ids:
+                    continue
+                seen_ids.add(jid)
+                cards.append({
+                    "job_id": jid,
+                    "title": row.get("title", ""),
+                    "source": row.get("source", ""),
+                    "language": row.get("language", ""),
+                    "budget_usd": row.get("budget_usd"),
+                    "pay_type": row.get("pay_type", ""),
+                    "client_country": row.get("client_country", ""),
+                    "posted_date": row.get("posted_date", ""),
+                    "job_url": row.get("job_url", ""),
+                    "relevance": None,
+                    "via": "keyword",
+                    "text": self._job_text(row)[:800],
+                })
+
+        cards = cards[:top_k]
+
+        context_blocks: List[str] = []
+        sources: List[Dict[str, Any]] = []
+        for card in cards:
+            jid = card["job_id"]
+            context_blocks.append(
+                f"[{jid}] {card['title']}\n"
+                f"source={card['source']} | language={card['language']} | "
+                f"budget_usd={card['budget_usd']} | pay_type={card['pay_type']} | "
+                f"client_country={card['client_country']} | posted={card['posted_date']}\n"
+                f"{card['text'][:800]}"
+            )
+            src = {k: card[k] for k in ("job_id", "title", "source", "language",
+                                        "budget_usd", "pay_type", "client_country",
+                                        "posted_date", "job_url")}
+            src["via"] = card["via"]
+            if card["relevance"] is not None:
+                src["relevance"] = card["relevance"]
+            sources.append(src)
+        context_text = "\n\n".join(context_blocks) if context_blocks else "No job posts available."
         messages: List[Dict[str, str]] = [{"role": "system", "content": MARKET_SYSTEM_PROMPT}]
         for h in (history or [])[-6:]:
             role = h.get("role")

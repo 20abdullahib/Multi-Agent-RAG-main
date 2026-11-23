@@ -38,6 +38,12 @@ Every runtime knob in the Multi-Agent RAG system, where it is read, and what it 
 | `EMBEDDING_MODEL` | `nvidia/nemotron-3.5-embed-8b` | Cloud embedding model (NVIDIA API) used by both the `VectorStoreManager` (retrieval) and the `Reasoner` (dedup). `main.py` wires it to both and shares one client |
 | `CROSS_ENCODER_MODEL` | `cross-encoder/ms-marco-MiniLM-L-6-v2` | Cross-encoder used for re-ranking |
 
+### Market RAG (Supabase)
+
+| Variable | Default (in code) | Description |
+|----------|-------------------|-------------|
+| `MARKET_AUTO_SYNC` | `True` | Before each market answer, check the DB row count and incrementally index new/changed jobs so answers always see fresh data |
+
 ### Index Maintenance
 
 | Variable | Default (in code) | Description |

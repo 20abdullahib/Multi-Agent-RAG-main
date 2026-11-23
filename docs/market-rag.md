@@ -9,6 +9,7 @@ The market RAG connects the Supabase `jobs` table to the retrieval + LLM stack: 
 | `SUPABASE_URL` | Supabase project URL (PostgREST base) |
 | `SUPABASE_PUBLISHABLE_KEY` | Publishable key used for REST reads of `public.jobs` |
 | `SUPABASE_DB_URL` | Direct Postgres connection string (kept for future SQL features, unused by the RAG today) |
+| `MARKET_AUTO_SYNC` | `True` - auto-index new DB rows before each answer |
 
 > Reads require the `jobs` table to allow anonymous `select` (RLS policy). Writes never happen through this path.
 
@@ -16,7 +17,8 @@ The market RAG connects the Supabase `jobs` table to the retrieval + LLM stack: 
 
 1. **`build_index()`** fetches rows (newest first, paginated), embeds `title + description + skills + client_country` with the shared NVIDIA cloud embeddings, and indexes them in a dedicated persistent ChromaDB collection (`market_jobs` at `./data/chroma_market`).
 2. A **manifest file** (`manifest.json`: job_id -> hash of the job text) makes rebuilds incremental - only new or changed jobs are re-embedded; unchanged ones are skipped.
-3. **`ask_market(question, history, k)`** embeds the question, retrieves the top-k job posts, and answers with the NVIDIA chat model. The system prompt requires `[job_id]` citations, forbids inventing jobs/budgets/skills, and answers in the question's language (Arabic or English). Conversation history (last 6 turns) is supported.
+3. **`ask_market(question, history, k)`** uses **hybrid retrieval**: (a) semantic search over the local index and (b) keyword search straight against Supabase (`title/description ilike`) with tokens extracted from the question - merged and deduplicated (default k = 8). The system prompt enforces **RULE 1: answer in the same language as the question** (English -> English, Arabic -> Arabic), requires `[job_id]` citations, and treats a mentioned profession/role as a job search (present the matching jobs instead of answering "not found"). Conversation history (last 6 turns) is supported.
+4. **Auto-sync**: before each answer, the DB row count is compared with the indexed count (`Prefer: count=exact`); new/changed jobs are incrementally indexed so answers always see fresh data (`MARKET_AUTO_SYNC`).
 4. Embedding is **one request per text** (the NVIDIA endpoint rejects multi-text batches with HTTP 422).
 
 ## API Endpoints
@@ -25,7 +27,7 @@ The market RAG connects the Supabase `jobs` table to the retrieval + LLM stack: 
 |--------|------|---------|
 | `GET` | `/v1/market/status` | Indexed count, models, readiness |
 | `POST` | `/v1/market/rebuild` | Fetch + (re)build the index. Body: `{"limit": 100, "reset": false}` |
-| `POST` | `/v1/market/ask` | Ask a market question. Body: `{"question": "...", "history": [...], "k": 5}` -> `{answer, sources, retrieved}` |
+| `POST` | `/v1/market/ask` | Ask a market question. Body: `{"question": "...", "history": [...], "k": 8}` -> `{answer, sources, retrieved}` |
 
 Example:
 

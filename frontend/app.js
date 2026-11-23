@@ -203,19 +203,24 @@ function verdict(c) {
 $("btn-chat").addEventListener("click", async function () {
   var text = $("chat-input").value.trim();
   if (!text) { toast("Type a question."); return; }
-  setBusy($("btn-chat"), true, "Running pipeline...");
+  setBusy($("btn-chat"), true, "Searching the market...");
   try {
-    var j = await postJson("/v1/chat", {
-      user_id: "console-user",
-      session_id: "console-" + Date.now(),
-      text: text
-    });
-    if (j.success === false) throw new Error(j.error || "Pipeline error");
+    var j = await postJson("/v1/market/ask", { question: text });
     $("chat-result").classList.remove("hidden");
-    $("chat-answer").textContent = j.data;
-    $("chat-meta").textContent = JSON.stringify(j.metadata, null, 2);
+    $("chat-answer").textContent = j.answer;
+    var srcs = j.sources || [];
+    $("chat-sources").innerHTML = srcs.map(function (s) {
+      var budget = (s.budget_usd && s.budget_usd > 0) ? ("$" + s.budget_usd) : "n/a";
+      var link = s.job_url ? ('<a href="' + esc(s.job_url) + '" target="_blank">open job</a>') : "";
+      return '<div class="meta"><div class="k">' + esc(s.job_id) + '</div><div class="v">' +
+        esc(s.title) + "<br>" + esc(s.source || "") + " | " + esc(s.language || "") +
+        " | " + budget + " | " + esc(s.pay_type || "") + "<br>" + link + "</div></div>";
+    }).join("");
+    $("chat-meta").textContent = JSON.stringify(j, function (k, v) {
+      return k === "sources" ? "[...]" : v;
+    }, 2);
   } catch (e) {
-    toast("Chat failed: " + e.message);
+    toast("Market question failed: " + e.message);
   } finally {
     setBusy($("btn-chat"), false);
   }

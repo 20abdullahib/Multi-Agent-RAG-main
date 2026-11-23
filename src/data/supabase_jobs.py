@@ -12,6 +12,7 @@ other module can ignore storage details.
 
 import logging
 import os
+import re
 from typing import Any, Dict, List, Optional
 
 import requests
@@ -110,3 +111,56 @@ class SupabaseJobsClient:
             "language": row.get("language"),
             "job_url": row.get("job_url"),
         }
+
+    def count_jobs(self) -> int:
+        """Total row count via the Content-Range header (Prefer: count=exact)."""
+        response = requests.get(
+            f"{self.url}/rest/v1/{self.table}",
+            headers={**self._headers(), "Prefer": "count=exact"},
+            params={"select": "job_id", "limit": 1},
+            timeout=30,
+        )
+        response.raise_for_status()
+        content_range = response.headers.get("Content-Range", "")
+        # e.g. "0-0/57"
+        if "/" in content_range:
+            try:
+                return int(content_range.split("/")[-1])
+            except ValueError:
+                pass
+        return len(response.json())
+
+    def search_jobs(self, keywords: List[str], limit: int = 10) -> List[Dict[str, Any]]:
+        """
+        Keyword search over title/description via PostgREST ilike filters.
+
+        Args:
+            keywords: Cleaned search tokens (letters/digits, length >= 3).
+            limit: Max rows to return.
+        """
+        if not keywords:
+            return []
+        ors = []
+        for kw in keywords[:6]:
+            safe = re.sub(r"[^A-Za-z0-9 ]", "", kw).strip()
+            if len(safe) < 3:
+                continue
+            ors.append(f"title.ilike.*{safe}*")
+            ors.append(f"description.ilike.*{safe}*")
+        if not ors:
+            return []
+        response = requests.get(
+            f"{self.url}/rest/v1/{self.table}",
+            headers=self._headers(),
+            params={
+                "select": JOB_COLUMNS,
+                "or": "(" + ",".join(ors) + ")",
+                "order": "posted_date.desc",
+                "limit": limit,
+            },
+            timeout=30,
+        )
+        response.raise_for_status()
+        rows = response.json()
+        logger.info("SupabaseJobsClient: keyword search %s -> %s row(s).", keywords[:4], len(rows))
+        return [self._to_shared(row) for row in rows]

@@ -14,7 +14,7 @@
 
 <nav class="tabs">
   <button class="tab active" data-tab="embeddings">Embeddings</button>
-  <button class="tab" data-tab="chat">Chat</button>
+  <button class="tab" data-tab="chat">Ask the Market</button>
   <button class="tab" data-tab="system">System</button>
 </nav>
 
@@ -70,22 +70,23 @@
   <!-- ================= Chat tab ================= -->
   <section id="tab-chat" class="panel hidden">
     <div class="card">
-      <h2>Chat (full RAG pipeline)</h2>
-      <p class="hint">Calls POST /v1/chat: Retriever -&gt; Planner -&gt; Reasoner -&gt; Answer
-        (NVIDIA Mistral, Persian output).</p>
+      <h2>Ask the Market</h2>
+      <p class="hint">Calls POST /v1/market/ask: answers come from the Supabase jobs database
+        with [job_id] citations. English question -&gt; English answer; Arabic question -&gt; Arabic answer.</p>
       <label for="chat-input">Your question</label>
-      <textarea id="chat-input" rows="3" placeholder="What is RAG?"></textarea>
+      <textarea id="chat-input" rows="3" placeholder="I am an architectural designer - which jobs fit me?"></textarea>
       <div class="row">
-        <span class="muted">user_id / session_id are generated automatically for this console.</span>
         <span class="spacer"></span>
-        <button id="btn-chat" class="primary">Send</button>
+        <button id="btn-chat" class="primary">Ask</button>
       </div>
     </div>
     <div id="chat-result" class="card hidden">
       <h2>Answer</h2>
       <div id="chat-answer" class="answer"></div>
+      <h3>Sources</h3>
+      <div id="chat-sources" class="meta-grid"></div>
       <details>
-        <summary>Metadata</summary>
+        <summary>Raw JSON</summary>
         <pre id="chat-meta"></pre>
       </details>
     </div>
