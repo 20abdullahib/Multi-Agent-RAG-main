@@ -1,5 +1,6 @@
 
 import os
+import re
 import sys
 import logging
 import uvicorn
@@ -18,18 +19,23 @@ for _stream in (sys.stdout, sys.stderr):
             pass
 
 # Print startup message
-print("🚀 Starting Multi-Agent RAG System...")
+print("🚀 Starting Freelancer Assistant App (multi-agent LLM + jobs database)...")
 
 # Load environment variables from .env file
 load_dotenv()
 
-# ----- Configure Logging -----
+# ----- Configure Logging (DEBUG_MODE=true -> verbose debug logging) -----
+DEBUG_MODE = os.getenv("DEBUG_MODE", "false").strip().lower() in ("1", "true", "yes", "on")
 logging.basicConfig(
-    level=logging.INFO,
+    level=logging.DEBUG if DEBUG_MODE else logging.INFO,
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
 )
 logger = logging.getLogger(__name__)
-logger.info("📝 Logging configured.")
+
+# ----- App name (URL path of the web console, e.g. /freelancer-assisatant-app) -----
+APP_NAME = re.sub(r"\s+", "-", (os.getenv("APP_NAME") or "freelancer-assisatant-app").strip().lower())
+logger.info("Debug mode: %s", "ON" if DEBUG_MODE else "OFF")
+logger.info("App name (console URL path): /%s", APP_NAME)
 
 # ----- Import Core Components -----
 print("📦 Importing core components...")
@@ -112,9 +118,11 @@ except Exception as e:
 # ----------------------------------------------------------------------
 print("🏗️  Creating FastAPI application...")
 app = FastAPI(
-    title="Multi-Agent RAG System",
-    description="Professional RAG with Retriever (NVIDIA nemotron-3.5-embed via NVIDIA API), Planner (NVIDIA Mistral), Reasoner (CloudEmbed+CrossEncoder), Answer (NVIDIA Mistral Cloud)",
-    version="1.0.0"
+    title="Freelancer Assistant App",
+    description="Multi-agent system connecting the LLM to the jobs database (Supabase). "
+                "A thinking layer routes every prompt (normal | rag | database | tools); "
+                "answers come only from the database rows or registered tools.",
+    version="2.0.0"
 )
 logger.info("✅ FastAPI application created.")
 
@@ -348,7 +356,7 @@ async def health_check():
     return {
         "status": "healthy",
         "version": "1.0.0",
-        "message": "Multi-Agent RAG is ready! (All features complete)",
+        "message": "Freelancer Assistant App is ready! (All features complete)",
         "vector_db_path": str(vector_store.persist_directory),
         "vector_db_documents": vector_store.count(),
         "answer_model": answer.model_name,
@@ -366,14 +374,32 @@ async def health_check():
 
 
 # ----------------------------------------------------------------------
-# 5. Frontend (static web console served at "/")
+# 5. Frontend (static web console served at /{APP_NAME})
 # ----------------------------------------------------------------------
 logger.info("Mounting frontend web console...")
 try:
     _frontend_dir = Path(__file__).parent / "frontend"
     if _frontend_dir.exists():
-        app.mount("/", StaticFiles(directory=str(_frontend_dir), html=True), name="frontend")
-        logger.info(f"Frontend mounted at / (dir: {_frontend_dir})")
+        from fastapi.responses import RedirectResponse
+
+        app.mount(f"/{APP_NAME}", StaticFiles(directory=str(_frontend_dir), html=True),
+                  name="frontend")
+
+        def _app_redirect():
+            return RedirectResponse(url=f"/{APP_NAME}/", status_code=307)
+
+        # Root and every separator variant of the app name open the same app:
+        # freelancer-assisatant-app | freelancerassisatantapp | freelancer_assisatant_app
+        app.get("/", include_in_schema=False)(_app_redirect)
+        _variants = sorted({APP_NAME, APP_NAME.replace("-", ""),
+                            APP_NAME.replace("-", "_"), APP_NAME.replace("-", " ")})
+        for _v in _variants:
+            if _v == APP_NAME:
+                continue
+            app.get("/" + _v, include_in_schema=False)(_app_redirect)
+            app.get("/" + _v + "/", include_in_schema=False)(_app_redirect)
+        logger.info(f"Frontend mounted at /{APP_NAME} (dir: {_frontend_dir}); "
+                    f"aliases: / and {[_v for _v in _variants if _v != APP_NAME]}")
     else:
         logger.warning(f"Frontend folder not found: {_frontend_dir} - skipping mount")
 except Exception as e:
@@ -384,7 +410,8 @@ except Exception as e:
 # 6. Entry point for running directly with Uvicorn
 # ----------------------------------------------------------------------
 if __name__ == "__main__":
-    logger.info("🔥 Starting Uvicorn server on http://0.0.0.0:8000")
+    logger.info(f"🔥 Starting Uvicorn server on http://0.0.0.0:8000 (app: /{APP_NAME})")
+    logger.info(f"📱 Web console: http://localhost:8000/{APP_NAME}")
     logger.info("📚 API Documentation available at http://0.0.0.0:8000/docs")
     logger.info("🏥 Health Check available at http://0.0.0.0:8000/health")
     try:
@@ -393,7 +420,7 @@ if __name__ == "__main__":
             host="0.0.0.0",
             port=8000,
             reload=False,  # Disable reload to avoid issues
-            log_level="info"
+            log_level="debug" if DEBUG_MODE else "info"
         )
     except KeyboardInterrupt:
         logger.info("🛑 Server stopped by user.")

@@ -1,8 +1,14 @@
 # Smart Router (Thinking Layer)
 
+**Freelancer Assistant App** is a multi-agent system that connects the LLM to the
+jobs database: answers come only from the database rows or registered tools.
 The unified entry point `POST /v1/ask` puts a **thinking layer** in front of every
 user prompt: the **Router Agent** thinks about the message, optimizes it, and
 decides the correct action.
+
+The web console is served at `/{APP_NAME}` (default `/freelancer-assisatant-app`);
+`/` and dash-less/underscore variants redirect there. `DEBUG_MODE=true` switches
+Python + uvicorn logging to verbose DEBUG.
 
 ## Flow
 

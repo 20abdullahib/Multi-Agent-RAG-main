@@ -30,7 +30,8 @@ DEFAULT_ROUTER_MODEL = "mistralai/mistral-large-4-1t-a52b"
 DEFAULT_BASE_URL = "https://integrate.api.nvidia.com/v1"
 
 ROUTER_SYSTEM_PROMPT = (
-    "You are the Router Agent of a freelance-market assistant for freelancers. "
+    "You are the Router Agent of the Freelancer Assistant (a multi-agent system "
+    "connected to the jobs database). "
     "Your ONLY job: think about the user's message and decide the single best "
     "action, and rewrite the message into an optimized query.\n"
     "Available actions (intent):\n"

@@ -75,7 +75,7 @@ python main.py
 | Redis response cache (per-user, TTL 3600 s, normalized keys) | `src/cache/redis_client.py` |
 | In-process conversation memory (last 10 turns per session) | `src/memory/conversation_memory.py` |
 | REST + SSE streaming API (versioned under `/v1`) | `src/api/routes.py`, `src/api/streaming.py` |
-| Web console (sidebar nav: Ask the Market / Embedding / System, model controls for temperature + thinking, bottom status bar with tokens + latency + model) | `frontend/`, served at `/` by FastAPI StaticFiles |
+| Web console (sidebar nav: Ask / System, model controls for temperature + thinking, bottom status bar with tokens + latency + model) | `frontend/`, served at `/{APP_NAME}` by FastAPI StaticFiles (root + dash-less variants redirect) |
 | Retrieval evaluation (Precision@5, Recall@5, MRR, Hit Rate) | `src/evaluation/metrics.py`, `scripts/` |
 | Graceful degradation (cache, memory, planner LLM, and answer model can all fail without crashing the API) | `main.py`, orchestrator |
 

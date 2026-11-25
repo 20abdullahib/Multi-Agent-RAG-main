@@ -40,6 +40,13 @@ Every runtime knob in the Multi-Agent RAG system, where it is read, and what it 
 | `EMBEDDING_MODEL` | `nvidia/nemotron-3.5-embed-8b` | Cloud embedding model (NVIDIA API) used by both the `VectorStoreManager` (retrieval) and the `Reasoner` (dedup). `main.py` wires it to both and shares one client |
 | `CROSS_ENCODER_MODEL` | `cross-encoder/ms-marco-MiniLM-L-6-v2` | Cross-encoder used for re-ranking |
 
+### App
+
+| Variable | Default (in code) | Description |
+|----------|-------------------|-------------|
+| `APP_NAME` | `freelancer-assisatant-app` | URL path of the web console: `http://localhost:8000/{APP_NAME}`. Variants without dashes/with underscores redirect to it, and `/` redirects too |
+| `DEBUG_MODE` | `False` | `true` = verbose DEBUG logging (Python + uvicorn), `false` = normal INFO logging |
+
 ### Smart Router
 
 | Variable | Default (in code) | Description |

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Multi-Agent RAG Console</title>
+<title>Freelancer Assistant App</title>
 <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -11,7 +11,7 @@
 
   <!-- ================= Sidebar ================= -->
   <aside class="sidebar">
-    <div class="brand"><span class="brand-badge">RAG</span> Console</div>
+    <div class="brand"><span class="brand-badge">FA</span> Freelancer Assistant</div>
     <nav class="side-nav">
       <button class="tab active" data-tab="chat">Ask</button>
       <button class="tab" data-tab="system">System</button>
@@ -38,9 +38,9 @@
       <section id="tab-chat" class="panel">
         <div class="card">
           <h2>Ask</h2>
-          <p class="hint">A router agent thinks about your prompt, optimizes it, and picks the best
-            action: direct answer, job search (RAG), database query, or a tool. Cited answers;
-            English in -&gt; English out, Arabic in -&gt; Arabic out.</p>
+          <p class="hint">A multi-agent system: the LLM is connected to the jobs database. The router
+            thinks about your prompt, optimizes it, and answers only from the database rows or
+            your registered tools. English in -&gt; English out; Arabic in -&gt; Arabic out.</p>
           <label for="chat-input">Your question</label>
           <textarea id="chat-input" rows="3" placeholder="I am an architectural designer - which jobs fit me?"></textarea>
           <div class="row">
@@ -137,7 +137,8 @@
         <div class="card">
           <h2>API endpoints</h2>
           <table class="endpoints">
-            <tr><td>POST</td><td>/v1/market/ask</td><td>Ask the market (temperature / thinking supported)</td></tr>
+            <tr><td>POST</td><td>/v1/ask</td><td>Ask (routed: normal | rag | database | tools)</td></tr>
+            <tr><td>POST</td><td>/v1/market/ask</td><td>Market ask (direct, bypasses the router)</td></tr>
             <tr><td>POST</td><td>/v1/market/rebuild</td><td>Sync / rebuild the jobs index</td></tr>
             <tr><td>GET</td><td>/v1/market/status</td><td>Index + model status</td></tr>
             <tr><td>POST</td><td>/v1/chat</td><td>Full RAG pipeline (JSON)</td></tr>
