@@ -27,15 +27,22 @@ The market RAG connects the Supabase `jobs` table to the retrieval + LLM stack: 
 |--------|------|---------|
 | `GET` | `/v1/market/status` | Indexed count, models, readiness |
 | `POST` | `/v1/market/rebuild` | Fetch + (re)build the index. Body: `{"limit": 100, "reset": false}` |
-| `POST` | `/v1/market/ask` | Ask a market question. Body: `{"question": "...", "history": [...], "k": 8}` -> `{answer, sources, retrieved}` |
+| `POST` | `/v1/market/ask` | Ask a market question. Body: `{"question": "...", "history": [...], "k": 8, "temperature": 0.7, "max_tokens": 2048, "thinking": false}`
+-> `{answer, sources, retrieved, model, temperature, thinking, latency_ms, usage}` |
 
 Example:
 
 ```bash
 curl -X POST http://localhost:8000/v1/market/ask \
   -H "Content-Type: application/json" \
-  -d '{"question": "What skills are most requested in these jobs?"}'
+  -d '{"question": "What skills are most requested in these jobs?", "temperature": 0.7}'
 ```
+
+**Model controls (per request):** `temperature` (0-1.5), `max_tokens`, and `thinking`
+(enable/disable reasoning for reasoning-capable models - safely ignored otherwise) can be
+sent with any ask. The response always reports `model`, `latency_ms` and token `usage`.
+The web console exposes these in the sidebar Model card and the bottom status bar
+(tokens + latency + model).
 
 ## Notes and Limitations
 

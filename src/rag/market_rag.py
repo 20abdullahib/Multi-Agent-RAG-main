@@ -20,6 +20,7 @@ import json
 import logging
 import os
 import re
+import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -63,6 +64,7 @@ class MarketRAG:
         k_default: int = 8,
         llm_timeout: float = 120.0,
         reasoning_effort: str = "low",
+        temperature: float = 0.3,
     ):
         """
         Args:
@@ -75,6 +77,7 @@ class MarketRAG:
             k_default: Default number of jobs retrieved per question (8).
             llm_timeout: Per-request LLM timeout in seconds.
             reasoning_effort: Reasoning effort hint ("low" keeps market answers fast).
+            temperature: Default sampling temperature for market answers.
         """
         self.jobs_client = jobs_client
         self.embeddings = embeddings
@@ -85,6 +88,7 @@ class MarketRAG:
         self.llm_model = llm_model
         self.llm_timeout = llm_timeout
         self.reasoning_effort = reasoning_effort
+        self.temperature = temperature
 
         # Answer LLM (optional: without a key, ask_market still returns sources)
         llm_key = llm_api_key or os.getenv("NVIDIA_LLM_API_KEY")
@@ -277,13 +281,21 @@ class MarketRAG:
     # Asking
     # ------------------------------------------------------------------
     def ask_market(self, question: str, history: Optional[List[Dict[str, str]]] = None,
-                   k: Optional[int] = None) -> Dict[str, Any]:
+                   k: Optional[int] = None, temperature: Optional[float] = None,
+                   max_tokens: Optional[int] = None,
+                   thinking: Optional[bool] = None) -> Dict[str, Any]:
         """
         Answer a market question from the indexed job posts.
 
+        Args:
+            temperature: Sampling temperature override (defaults to self.temperature).
+            max_tokens: Max answer tokens override (default 2048).
+            thinking: Thinking/reasoning toggle for reasoning-capable models.
+
         Returns:
-            {answer, sources: [...], retrieved: n}
+            {answer, sources, retrieved, model, temperature, thinking, latency_ms, usage}
         """
+        started = time.perf_counter()
         if self.auto_sync:
             self._sync_index()
         else:
@@ -380,20 +392,57 @@ class MarketRAG:
                           "Here are the retrieved job posts:",
                 "sources": sources,
                 "retrieved": len(sources),
+                "model": self.llm_model,
+                "latency_ms": int((time.perf_counter() - started) * 1000),
+                "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
             }
 
-        response = self._llm.chat.completions.create(
-            model=self.llm_model,
-            messages=messages,
-            max_tokens=2048,
-            temperature=0.3,
-            extra_body={"reasoning_effort": self.reasoning_effort},
-        )
+        temp = self.temperature if temperature is None else max(0.0, float(temperature))
+        max_tok = int(max_tokens) if max_tokens else 2048
+        extra_body: Dict[str, Any] = {"reasoning_effort": self.reasoning_effort}
+        if thinking is True:
+            extra_body["chat_template_kwargs"] = {"thinking": True}
+        elif thinking is False:
+            extra_body["chat_template_kwargs"] = {"thinking": False}
+
+        try:
+            response = self._llm.chat.completions.create(
+                model=self.llm_model,
+                messages=messages,
+                max_tokens=max_tok,
+                temperature=temp,
+                extra_body=extra_body,
+            )
+        except Exception:
+            # Some models reject chat_template_kwargs - retry without it.
+            if "chat_template_kwargs" in extra_body:
+                logger.warning("MarketRAG: thinking flag rejected by model - retrying without it.")
+                extra_body.pop("chat_template_kwargs")
+                response = self._llm.chat.completions.create(
+                    model=self.llm_model,
+                    messages=messages,
+                    max_tokens=max_tok,
+                    temperature=temp,
+                    extra_body=extra_body,
+                )
+            else:
+                raise
+
         answer = (response.choices[0].message.content or "").strip()
+        usage = getattr(response, "usage", None)
         return {
             "answer": answer or "No answer was generated.",
             "sources": sources,
             "retrieved": len(sources),
+            "model": self.llm_model,
+            "temperature": temp,
+            "thinking": thinking,
+            "latency_ms": int((time.perf_counter() - started) * 1000),
+            "usage": {
+                "prompt_tokens": getattr(usage, "prompt_tokens", 0) or 0,
+                "completion_tokens": getattr(usage, "completion_tokens", 0) or 0,
+                "total_tokens": getattr(usage, "total_tokens", 0) or 0,
+            },
         }
 
     # ------------------------------------------------------------------

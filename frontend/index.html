@@ -7,117 +7,155 @@
 <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-<header class="topbar">
-  <div class="brand"><span class="brand-badge">RAG</span> Multi-Agent RAG Console</div>
-  <div id="api-status" class="status-pill status-unknown">checking...</div>
-</header>
+<div class="layout">
 
-<nav class="tabs">
-  <button class="tab active" data-tab="embeddings">Embeddings</button>
-  <button class="tab" data-tab="chat">Ask the Market</button>
-  <button class="tab" data-tab="system">System</button>
-</nav>
+  <!-- ================= Sidebar ================= -->
+  <aside class="sidebar">
+    <div class="brand"><span class="brand-badge">RAG</span> Console</div>
+    <nav class="side-nav">
+      <button class="tab active" data-tab="chat">Ask the Market</button>
+      <button class="tab" data-tab="embeddings">Embedding</button>
+      <button class="tab" data-tab="system">System</button>
+    </nav>
+    <div class="side-spacer"></div>
+    <div class="card model-card">
+      <h2>Model</h2>
+      <div id="llm-model-name" class="model-name" title="Chat model used for market answers">loading...</div>
+      <label for="temperature">Temperature: <span id="temperature-val">0.3</span></label>
+      <input type="range" id="temperature" min="0" max="1.5" step="0.05" value="0.3" />
+      <label class="toggle-row" for="thinking-toggle">
+        <input type="checkbox" id="thinking-toggle" />
+        <span>Thinking / reasoning</span>
+      </label>
+      <div class="muted small">Thinking only affects reasoning-capable models.</div>
+    </div>
+  </aside>
 
-<main>
-  <!-- ================= Embeddings tab ================= -->
-  <section id="tab-embeddings" class="panel">
-    <div class="card">
-      <h2>Embedding Tester</h2>
-      <p class="hint">Type a sentence, paragraph, or any text and generate its embedding with
-        <code id="model-name">...</code> (cloud, NVIDIA API).</p>
-      <label for="embed-input">Input text</label>
-      <textarea id="embed-input" rows="6"
-        placeholder="e.g. Retrieval-Augmented Generation combines search with generation..."></textarea>
-      <div class="row">
-        <span id="char-count" class="muted">0 chars</span>
-        <span class="spacer"></span>
-        <button id="btn-embed" class="primary">Generate Embedding</button>
-      </div>
-    </div>
+  <!-- ================= Content ================= -->
+  <div class="content">
+    <main>
 
-    <div id="embed-result" class="card hidden">
-      <h2>Result</h2>
-      <div id="embed-meta" class="meta-grid"></div>
-      <h3>First 64 dimensions (blue = positive, red = negative)</h3>
-      <canvas id="vector-canvas" width="900" height="120"></canvas>
-      <div class="row">
-        <button id="btn-copy-json" class="ghost">Copy JSON</button>
-      </div>
-      <details>
-        <summary>Raw JSON (vector preview)</summary>
-        <pre id="embed-json"></pre>
-      </details>
-    </div>
+      <!-- ============ Ask the Market tab ============ -->
+      <section id="tab-chat" class="panel">
+        <div class="card">
+          <h2>Ask the Market</h2>
+          <p class="hint">Answers come from the Supabase jobs database with [job_id] citations.
+            English question -&gt; English answer; Arabic question -&gt; Arabic answer.</p>
+          <label for="chat-input">Your question</label>
+          <textarea id="chat-input" rows="3" placeholder="I am an architectural designer - which jobs fit me?"></textarea>
+          <div class="row">
+            <span class="muted" id="chat-settings-hint"></span>
+            <span class="spacer"></span>
+            <button id="btn-chat" class="primary">Ask</button>
+          </div>
+        </div>
+        <div id="chat-result" class="card hidden">
+          <h2>Answer</h2>
+          <div id="chat-answer" class="answer"></div>
+          <h3>Sources</h3>
+          <div id="chat-sources" class="meta-grid"></div>
+          <details>
+            <summary>Raw JSON</summary>
+            <pre id="chat-meta"></pre>
+          </details>
+        </div>
+      </section>
 
-    <div class="card">
-      <h2>Cosine Similarity</h2>
-      <p class="hint">Compare two texts: cosine similarity of their embeddings
-        (1.0 = same meaning, 0.0 = unrelated).</p>
-      <label for="sim-a">Text A</label>
-      <textarea id="sim-a" rows="2" placeholder="What is machine learning?"></textarea>
-      <label for="sim-b">Text B</label>
-      <textarea id="sim-b" rows="2" placeholder="Explain machine learning to me."></textarea>
-      <div class="row">
-        <button id="btn-sim" class="primary">Compare</button>
-      </div>
-      <div id="sim-result" class="sim-result hidden">
-        <div id="sim-score" class="sim-score">-</div>
-        <div id="sim-verdict" class="muted"></div>
-      </div>
-    </div>
-  </section>
+      <!-- ============ Embedding tab ============ -->
+      <section id="tab-embeddings" class="panel hidden">
+        <div class="card">
+          <h2>Embedding Tester</h2>
+          <p class="hint">Type any text and generate its embedding with
+            <code id="model-name">...</code> (cloud, NVIDIA API).</p>
+          <label for="embed-input">Input text</label>
+          <textarea id="embed-input" rows="6"
+            placeholder="e.g. Retrieval-Augmented Generation combines search with generation..."></textarea>
+          <div class="row">
+            <span id="char-count" class="muted">0 chars</span>
+            <span class="spacer"></span>
+            <button id="btn-embed" class="primary">Generate Embedding</button>
+          </div>
+        </div>
 
-  <!-- ================= Chat tab ================= -->
-  <section id="tab-chat" class="panel hidden">
-    <div class="card">
-      <h2>Ask the Market</h2>
-      <p class="hint">Calls POST /v1/market/ask: answers come from the Supabase jobs database
-        with [job_id] citations. English question -&gt; English answer; Arabic question -&gt; Arabic answer.</p>
-      <label for="chat-input">Your question</label>
-      <textarea id="chat-input" rows="3" placeholder="I am an architectural designer - which jobs fit me?"></textarea>
-      <div class="row">
-        <span class="spacer"></span>
-        <button id="btn-chat" class="primary">Ask</button>
-      </div>
-    </div>
-    <div id="chat-result" class="card hidden">
-      <h2>Answer</h2>
-      <div id="chat-answer" class="answer"></div>
-      <h3>Sources</h3>
-      <div id="chat-sources" class="meta-grid"></div>
-      <details>
-        <summary>Raw JSON</summary>
-        <pre id="chat-meta"></pre>
-      </details>
-    </div>
-  </section>
+        <div id="embed-result" class="card hidden">
+          <h2>Result</h2>
+          <div id="embed-meta" class="meta-grid"></div>
+          <h3>First 64 dimensions (blue = positive, red = negative)</h3>
+          <canvas id="vector-canvas" width="900" height="120"></canvas>
+          <div class="row">
+            <button id="btn-copy-json" class="ghost">Copy JSON</button>
+          </div>
+          <details>
+            <summary>Raw JSON (vector preview)</summary>
+            <pre id="embed-json"></pre>
+          </details>
+        </div>
 
-  <!-- ================= System tab ================= -->
-  <section id="tab-system" class="panel hidden">
-    <div class="card">
-      <h2>System health</h2>
-      <div id="health-block" class="meta-grid"><span class="muted">loading...</span></div>
-    </div>
-    <div class="card">
-      <h2>Embedding model</h2>
-      <pre id="embed-info">loading...</pre>
-    </div>
-    <div class="card">
-      <h2>API endpoints</h2>
-      <table class="endpoints">
-        <tr><td>POST</td><td>/v1/chat</td><td>Full RAG pipeline (JSON)</td></tr>
-        <tr><td>POST</td><td>/v1/chat/stream</td><td>SSE streaming answer</td></tr>
-        <tr><td>POST</td><td>/v1/embed</td><td>Embeddings for text / batch</td></tr>
-        <tr><td>GET</td><td>/v1/embed/info</td><td>Embedding model info</td></tr>
-        <tr><td>GET</td><td>/v1/health</td><td>API health</td></tr>
-        <tr><td>GET</td><td>/health</td><td>Full system health</td></tr>
-        <tr><td>GET</td><td>/docs</td><td>Swagger UI</td></tr>
-      </table>
-    </div>
-  </section>
-</main>
+        <div class="card">
+          <h2>Cosine Similarity</h2>
+          <p class="hint">Compare two texts: cosine similarity of their embeddings
+            (1.0 = same meaning, 0.0 = unrelated).</p>
+          <label for="sim-a">Text A</label>
+          <textarea id="sim-a" rows="2" placeholder="What is machine learning?"></textarea>
+          <label for="sim-b">Text B</label>
+          <textarea id="sim-b" rows="2" placeholder="Explain machine learning to me."></textarea>
+          <div class="row">
+            <button id="btn-sim" class="primary">Compare</button>
+          </div>
+          <div id="sim-result" class="sim-result hidden">
+            <div id="sim-score" class="sim-score">-</div>
+            <div id="sim-verdict" class="muted"></div>
+          </div>
+        </div>
 
-<footer class="footer">Multi-Agent RAG Console - vanilla JS, no build step. API docs: <a href="/docs">/docs</a></footer>
+        <div class="card">
+          <h2>Jobs Index (RAG)</h2>
+          <p class="hint">The market index stores embeddings of the Supabase job posts.
+            Sync adds new/changed jobs incrementally; full rebuild re-embeds everything.</p>
+          <div id="jobs-status" class="meta-grid"><span class="muted">loading...</span></div>
+          <div class="row">
+            <button id="btn-sync" class="primary">Sync new jobs</button>
+            <button id="btn-rebuild" class="ghost">Full rebuild</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ System tab ============ -->
+      <section id="tab-system" class="panel hidden">
+        <div class="card">
+          <h2>System health</h2>
+          <div id="health-block" class="meta-grid"><span class="muted">loading...</span></div>
+        </div>
+        <div class="card">
+          <h2>Embedding model</h2>
+          <pre id="embed-info">loading...</pre>
+        </div>
+        <div class="card">
+          <h2>API endpoints</h2>
+          <table class="endpoints">
+            <tr><td>POST</td><td>/v1/market/ask</td><td>Ask the market (temperature / thinking supported)</td></tr>
+            <tr><td>POST</td><td>/v1/market/rebuild</td><td>Sync / rebuild the jobs index</td></tr>
+            <tr><td>GET</td><td>/v1/market/status</td><td>Index + model status</td></tr>
+            <tr><td>POST</td><td>/v1/chat</td><td>Full RAG pipeline (JSON)</td></tr>
+            <tr><td>POST</td><td>/v1/embed</td><td>Embeddings for text / batch</td></tr>
+            <tr><td>GET</td><td>/v1/health</td><td>API health</td></tr>
+            <tr><td>GET</td><td>/docs</td><td>Swagger UI</td></tr>
+          </table>
+        </div>
+      </section>
+
+    </main>
+
+    <!-- ================= Bottom status bar ================= -->
+    <footer class="statusbar">
+      <span id="chip-tokens" class="chip" title="Tokens used by the last market answer">Tokens: -</span>
+      <span id="chip-latency" class="chip" title="Latency of the last request">Latency: -</span>
+      <span id="chip-model" class="chip" title="Chat model">Model: -</span>
+      <span class="spacer"></span>
+      <span id="api-status" class="status-pill status-unknown">checking...</span>
+    </footer>
+  </div>
+</div>
 <script src="app.js"></script>
 </body>
 </html>

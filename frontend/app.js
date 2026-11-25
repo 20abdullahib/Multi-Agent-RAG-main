@@ -2,7 +2,7 @@
 
 var $ = function (id) { return document.getElementById(id); };
 
-// ---------------- Tabs ----------------
+// ---------------- Tabs (sidebar) ----------------
 document.querySelectorAll(".tab").forEach(function (btn) {
   btn.addEventListener("click", function () {
     document.querySelectorAll(".tab").forEach(function (b) { b.classList.remove("active"); });
@@ -11,6 +11,7 @@ document.querySelectorAll(".tab").forEach(function (btn) {
     var panel = $("tab-" + btn.dataset.tab);
     if (panel) panel.classList.remove("hidden");
     if (btn.dataset.tab === "system") refreshSystem();
+    if (btn.dataset.tab === "embeddings") refreshJobsStatus();
   });
 });
 
@@ -55,7 +56,46 @@ async function postJson(url, body) {
   return j;
 }
 
-// ---------------- Status pill ----------------
+// ---------------- Bottom status bar ----------------
+function setChip(id, text) { $(id).textContent = text; }
+
+function updateLatencyChip(ms) {
+  setChip("chip-latency", "Latency: " + (ms || 0).toLocaleString() + " ms");
+}
+
+function updateUsageChip(usage) {
+  if (!usage) { setChip("chip-tokens", "Tokens: -"); return; }
+  var total = usage.total_tokens || ((usage.prompt_tokens || 0) + (usage.completion_tokens || 0));
+  setChip("chip-tokens", "Tokens: " + total.toLocaleString() +
+    " (prompt " + (usage.prompt_tokens || 0).toLocaleString() +
+    " / completion " + (usage.completion_tokens || 0).toLocaleString() + ")");
+}
+
+function updateModelChip(model) {
+  if (model) setChip("chip-model", "Model: " + model);
+}
+
+// ---------------- Model settings (sidebar) ----------------
+var modelSettings = { temperature: 0.3, thinking: false };
+
+$("temperature").addEventListener("input", function () {
+  modelSettings.temperature = parseFloat(this.value);
+  $("temperature-val").textContent = this.value;
+  updateSettingsHint();
+});
+
+$("thinking-toggle").addEventListener("change", function () {
+  modelSettings.thinking = this.checked;
+  updateSettingsHint();
+});
+
+function updateSettingsHint() {
+  $("chat-settings-hint").textContent =
+    "temp " + modelSettings.temperature.toFixed(2) +
+    " | thinking " + (modelSettings.thinking ? "on" : "off");
+}
+
+// ---------------- Status pill + model names ----------------
 async function refreshStatus() {
   var pill = $("api-status");
   try {
@@ -74,6 +114,15 @@ async function refreshStatus() {
     pill.textContent = "API unreachable";
     pill.className = "status-pill status-bad";
   }
+  try {
+    var r2 = await fetch("/v1/market/status");
+    var j2 = await r2.json();
+    if (j2 && j2.llm_model) {
+      $("llm-model-name").textContent = j2.llm_model;
+      $("llm-model-name").title = j2.llm_model;
+      updateModelChip(j2.llm_model);
+    }
+  } catch (e) { /* market rag not initialized */ }
 }
 
 // ---------------- Embeddings tab ----------------
@@ -91,6 +140,7 @@ $("btn-embed").addEventListener("click", async function () {
     var j = await postJson("/v1/embed", { text: text });
     lastEmbedJson = j;
     renderEmbedResult(j);
+    updateLatencyChip(j.latency_ms);
   } catch (e) {
     toast("Embedding failed: " + e.message);
   } finally {
@@ -186,6 +236,7 @@ $("btn-sim").addEventListener("click", async function () {
     $("sim-score").textContent = dot.toFixed(4);
     $("sim-score").style.color = dot > 0.75 ? "#5dd39e" : (dot > 0.4 ? "#f0c674" : "#ff7a7a");
     $("sim-verdict").textContent = verdict(dot);
+    updateLatencyChip(j.latency_ms);
   } catch (e) {
     toast("Compare failed: " + e.message);
   } finally {
@@ -199,13 +250,56 @@ function verdict(c) {
   return "Mostly unrelated";
 }
 
-// ---------------- Chat tab ----------------
+// ---------------- Jobs Index card (Embedding tab) ----------------
+async function refreshJobsStatus() {
+  try {
+    var j = await (await fetch("/v1/market/status")).json();
+    $("jobs-status").innerHTML = [
+      ["indexed", j.indexed],
+      ["llm model", esc(j.llm_model || "-")],
+      ["embedding", esc(j.embedding_model || "-")],
+      ["persist dir", esc(j.persist_directory || "-")]
+    ].map(function (kv) {
+      return '<div class="meta"><div class="k">' + kv[0] + '</div><div class="v">' + kv[1] + "</div></div>";
+    }).join("");
+  } catch (e) {
+    $("jobs-status").innerHTML = '<span class="muted">market status unavailable</span>';
+  }
+}
+
+async function runIndexBuild(btn, body, busyLabel) {
+  setBusy(btn, true, busyLabel);
+  try {
+    var j = await postJson("/v1/market/rebuild", body);
+    toast("Index updated: " + JSON.stringify(j.indexed != null ? j.indexed : j));
+    refreshJobsStatus();
+  } catch (e) {
+    toast("Index build failed: " + e.message);
+  } finally {
+    setBusy(btn, false);
+  }
+}
+
+$("btn-sync").addEventListener("click", function () {
+  runIndexBuild($("btn-sync"), {}, "Syncing...");
+});
+
+$("btn-rebuild").addEventListener("click", function () {
+  if (!confirm("Full rebuild re-embeds every job (slower, uses API quota). Continue?")) return;
+  runIndexBuild($("btn-rebuild"), { reset: true }, "Rebuilding...");
+});
+
+// ---------------- Ask the Market tab ----------------
 $("btn-chat").addEventListener("click", async function () {
   var text = $("chat-input").value.trim();
   if (!text) { toast("Type a question."); return; }
   setBusy($("btn-chat"), true, "Searching the market...");
   try {
-    var j = await postJson("/v1/market/ask", { question: text });
+    var j = await postJson("/v1/market/ask", {
+      question: text,
+      temperature: modelSettings.temperature,
+      thinking: modelSettings.thinking
+    });
     $("chat-result").classList.remove("hidden");
     $("chat-answer").textContent = j.answer;
     var srcs = j.sources || [];
@@ -219,6 +313,10 @@ $("btn-chat").addEventListener("click", async function () {
     $("chat-meta").textContent = JSON.stringify(j, function (k, v) {
       return k === "sources" ? "[...]" : v;
     }, 2);
+    // status bar telemetry
+    updateUsageChip(j.usage);
+    updateLatencyChip(j.latency_ms);
+    updateModelChip(j.model);
   } catch (e) {
     toast("Market question failed: " + e.message);
   } finally {
@@ -248,5 +346,7 @@ async function refreshSystem() {
 }
 
 // ---------------- Init ----------------
+updateSettingsHint();
 refreshStatus();
+refreshJobsStatus();
 setInterval(refreshStatus, 30000);

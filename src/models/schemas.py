@@ -158,8 +158,20 @@ class MarketAskRequest(BaseModel):
         default=None,
         description="Optional conversation history: [{role: user|assistant, content: ...}]."
     )
-    k: int = Field(default=5, ge=1, le=20,
+    k: int = Field(default=8, ge=1, le=20,
                    description="How many job posts to retrieve as context.")
+    temperature: Optional[float] = Field(
+        default=None, ge=0.0, le=1.5,
+        description="Sampling temperature override for the answer model."
+    )
+    max_tokens: Optional[int] = Field(
+        default=None, ge=64, le=8192,
+        description="Max tokens override for the answer."
+    )
+    thinking: Optional[bool] = Field(
+        default=None,
+        description="Enable/disable model thinking (reasoning-capable models only)."
+    )
 
 class EmbedResponse(BaseModel):
     """Response body for POST /v1/embed."""

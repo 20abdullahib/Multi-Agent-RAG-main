@@ -281,7 +281,8 @@ async def market_ask(payload: MarketAskRequest):
     try:
         result = await asyncio.wait_for(
             asyncio.to_thread(
-                _market_rag.ask_market, payload.question, payload.history, payload.k
+                _market_rag.ask_market, payload.question, payload.history,
+                payload.k, payload.temperature, payload.max_tokens, payload.thinking
             ),
             timeout=180,
         )

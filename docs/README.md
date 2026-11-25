@@ -46,7 +46,8 @@ pip install -r requirements.txt
 # 3. (Optional) Start Redis with Docker
 docker compose up -d
 
-# 4. Create a .env file (see configuration.md) and ingest the sample documents
+# 4. Copy .env.example to .env, fill in your real keys (see configuration.md),
+#    then ingest the sample documents
 python scripts/ingest_data.py
 
 # 5. Run the API server
@@ -73,7 +74,7 @@ python main.py
 | Redis response cache (per-user, TTL 3600 s, normalized keys) | `src/cache/redis_client.py` |
 | In-process conversation memory (last 10 turns per session) | `src/memory/conversation_memory.py` |
 | REST + SSE streaming API (versioned under `/v1`) | `src/api/routes.py`, `src/api/streaming.py` |
-| Web console (embeddings tester, chat, system status) | `frontend/`, served at `/` by FastAPI StaticFiles |
+| Web console (sidebar nav: Ask the Market / Embedding / System, model controls for temperature + thinking, bottom status bar with tokens + latency + model) | `frontend/`, served at `/` by FastAPI StaticFiles |
 | Retrieval evaluation (Precision@5, Recall@5, MRR, Hit Rate) | `src/evaluation/metrics.py`, `scripts/` |
 | Graceful degradation (cache, memory, planner LLM, and answer model can all fail without crashing the API) | `main.py`, orchestrator |
 

@@ -6,6 +6,8 @@ Every runtime knob in the Multi-Agent RAG system, where it is read, and what it 
 
 ## How Configuration Is Loaded
 
+0. Copy `.env.example` to `.env` and fill in your real keys. `.env` is git-ignored
+   (never commit it); `.env.example` is the committed template.
 1. `main.py` calls `load_dotenv()` at startup, loading `.env` from the project root.
 2. Components read values with `os.getenv("NAME", "default")` when they are constructed in `main.py`.
 3. There is also a central `Settings` class in `src/utils/config.py` (pydantic-settings). **It is not used by the running application** and requires an `openai_api_key` field that the sample `.env` does not define - importing that module raises a validation error. See [Development Guide](development.md), known issue 4.
