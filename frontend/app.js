@@ -10,8 +10,7 @@ document.querySelectorAll(".tab").forEach(function (btn) {
     btn.classList.add("active");
     var panel = $("tab-" + btn.dataset.tab);
     if (panel) panel.classList.remove("hidden");
-    if (btn.dataset.tab === "system") refreshSystem();
-    if (btn.dataset.tab === "embeddings") refreshJobsStatus();
+    if (btn.dataset.tab === "system") { refreshSystem(); refreshJobsStatus(); }
   });
 });
 
@@ -295,7 +294,7 @@ $("btn-chat").addEventListener("click", async function () {
   if (!text) { toast("Type a question."); return; }
   setBusy($("btn-chat"), true, "Searching the market...");
   try {
-    var j = await postJson("/v1/market/ask", {
+    var j = await postJson("/v1/ask", {
       question: text,
       temperature: modelSettings.temperature,
       thinking: modelSettings.thinking
@@ -313,6 +312,18 @@ $("btn-chat").addEventListener("click", async function () {
     $("chat-meta").textContent = JSON.stringify(j, function (k, v) {
       return k === "sources" ? "[...]" : v;
     }, 2);
+    // routing (thinking layer) transparency
+    var rinfo = [
+      ["intent", esc(j.intent || "-")],
+      ["routed by", esc(j.routed_by || "-")],
+      ["router latency", (j.router_latency_ms || 0) + " ms"],
+      ["reasoning", esc(j.routing_reasoning || "-")],
+      ["optimized prompt", esc(j.optimized_prompt || "-")]
+    ];
+    $("routing-info").innerHTML = rinfo.map(function (kv) {
+      return '<div class="meta"><div class="k">' + kv[0] + '</div><div class="v">' + kv[1] + "</div></div>";
+    }).join("");
+    $("routing-details").classList.remove("hidden");
     // status bar telemetry
     updateUsageChip(j.usage);
     updateLatencyChip(j.latency_ms);

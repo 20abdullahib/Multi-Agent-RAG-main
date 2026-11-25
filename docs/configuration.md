@@ -40,6 +40,12 @@ Every runtime knob in the Multi-Agent RAG system, where it is read, and what it 
 | `EMBEDDING_MODEL` | `nvidia/nemotron-3.5-embed-8b` | Cloud embedding model (NVIDIA API) used by both the `VectorStoreManager` (retrieval) and the `Reasoner` (dedup). `main.py` wires it to both and shares one client |
 | `CROSS_ENCODER_MODEL` | `cross-encoder/ms-marco-MiniLM-L-6-v2` | Cross-encoder used for re-ranking |
 
+### Smart Router
+
+| Variable | Default (in code) | Description |
+|----------|-------------------|-------------|
+| `ROUTER_ENABLED` | `True` | Enables `POST /v1/ask`: the Router Agent thinks about the prompt, optimizes it and routes to normal / rag / database / tools |
+
 ### Market RAG (Supabase)
 
 | Variable | Default (in code) | Description |

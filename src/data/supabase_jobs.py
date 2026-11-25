@@ -164,3 +164,66 @@ class SupabaseJobsClient:
         rows = response.json()
         logger.info("SupabaseJobsClient: keyword search %s -> %s row(s).", keywords[:4], len(rows))
         return [self._to_shared(row) for row in rows]
+
+    def query_jobs(self, filters: Optional[Dict[str, Any]] = None,
+                   limit: int = 10) -> List[Dict[str, Any]]:
+        """
+        Structured query built from router-extracted filters.
+
+        Supported filter keys:
+            source, language, budget_min, budget_max, posted_after, keywords
+
+        Combined with PostgREST `and=(...)` (nested `or=(...)` for keywords);
+        on a 400 the keyword block is dropped and the query retried without it.
+        """
+        filters = filters or {}
+        params: Dict[str, Any] = {
+            "select": JOB_COLUMNS,
+            "order": "posted_date.desc",
+            "limit": max(1, min(int(limit or 10), 100)),
+        }
+        conds: List[str] = []
+        if filters.get("source"):
+            conds.append(f"source=eq.{filters['source']}")
+        if filters.get("language"):
+            conds.append(f"language=eq.{filters['language']}")
+        if filters.get("budget_min") is not None:
+            conds.append(f"budget_usd=gte.{filters['budget_min']}")
+        if filters.get("budget_max") is not None:
+            conds.append(f"budget_usd=lte.{filters['budget_max']}")
+        if filters.get("posted_after"):
+            conds.append(f"posted_date=gte.{filters['posted_after']}")
+        keyword_conds: List[str] = []
+        for kw in (filters.get("keywords") or [])[:6]:
+            safe = re.sub(r"[^A-Za-z0-9 ]", "", str(kw)).strip()
+            if len(safe) < 3:
+                continue
+            keyword_conds.append(f"title.ilike.*{safe}*")
+            keyword_conds.append(f"description.ilike.*{safe}*")
+        if keyword_conds:
+            conds.append("or=(" + ",".join(keyword_conds) + ")")
+
+        if conds:
+            params["and"] = "(" + ",".join(conds) + ")"
+
+        def _run(query_params: Dict[str, Any]) -> requests.Response:
+            return requests.get(
+                f"{self.url}/rest/v1/{self.table}",
+                headers=self._headers(),
+                params=query_params,
+                timeout=30,
+            )
+
+        response = _run(params)
+        if response.status_code == 400 and keyword_conds:
+            # Retry without the keyword block (some filter combos may be invalid).
+            logger.warning("SupabaseJobsClient: query 400 - retrying without keywords.")
+            retry_conds = [c for c in conds if not c.startswith("or=(")]
+            params.pop("and", None)
+            if retry_conds:
+                params["and"] = "(" + ",".join(retry_conds) + ")"
+            response = _run(params)
+        response.raise_for_status()
+        rows = response.json()
+        logger.info("SupabaseJobsClient: query_jobs -> %s row(s).", len(rows))
+        return [self._to_shared(row) for row in rows]

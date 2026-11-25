@@ -29,6 +29,7 @@ The system ships with Redis response caching, in-process conversation memory, Se
 | 9 | [Deployment](deployment.md) | Docker, Redis, and production readiness checklist |
 | 10 | [Development Guide](development.md) | Testing, conventions, how to extend, known issues |
 | 11 | [Market RAG](market-rag.md) | Supabase-backed market RAG: env vars, endpoints, indexing |
+| 12 | [Smart Router](smart-router.md) | Thinking layer: prompt optimization + intent routing (normal/rag/database/tools) |
 
 ---
 

@@ -35,6 +35,13 @@ def set_embeddings(emb: NVIDIAEmbeddings) -> None:
 
 # Global Market RAG instance (set in main.py)
 _market_rag = None
+_smart_ask = None
+
+
+def set_smart_ask(smart) -> None:
+    """Inject the SmartAsk router layer (built in main.py)."""
+    global _smart_ask
+    _smart_ask = smart
 
 
 def set_market_rag(rag) -> None:
@@ -229,6 +236,42 @@ async def market_status():
             detail="Market RAG is not initialized. Check the SUPABASE_* settings.",
         )
     return _market_rag.status()
+
+
+@router.post("/ask",
+             summary="Smart ask: think + optimize the prompt, then route to "
+                     "normal / rag / database / tools")
+async def smart_ask_endpoint(payload: MarketAskRequest):
+    """
+    The unified entry point with the thinking layer in front of every prompt:
+    the Router Agent classifies the intent (normal | rag | database | tools),
+    optimizes the prompt, and SmartAsk dispatches to the right action.
+    """
+    if _smart_ask is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Smart ask is not initialized (ROUTER_ENABLED=false or init failed). "
+                   "Use /v1/market/ask instead.",
+        )
+    try:
+        result = await asyncio.wait_for(
+            asyncio.to_thread(
+                _smart_ask.ask, payload.question, payload.history,
+                payload.k, payload.temperature, payload.max_tokens, payload.thinking
+            ),
+            timeout=240,
+        )
+    except asyncio.TimeoutError:
+        raise HTTPException(
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            detail="Smart ask timed out.",
+        )
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Smart ask failed: {e}",
+        )
+    return result
 
 
 @router.post("/market/rebuild",

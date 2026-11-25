@@ -13,8 +13,7 @@
   <aside class="sidebar">
     <div class="brand"><span class="brand-badge">RAG</span> Console</div>
     <nav class="side-nav">
-      <button class="tab active" data-tab="chat">Ask the Market</button>
-      <button class="tab" data-tab="embeddings">Embedding</button>
+      <button class="tab active" data-tab="chat">Ask</button>
       <button class="tab" data-tab="system">System</button>
     </nav>
     <div class="side-spacer"></div>
@@ -38,9 +37,10 @@
       <!-- ============ Ask the Market tab ============ -->
       <section id="tab-chat" class="panel">
         <div class="card">
-          <h2>Ask the Market</h2>
-          <p class="hint">Answers come from the Supabase jobs database with [job_id] citations.
-            English question -&gt; English answer; Arabic question -&gt; Arabic answer.</p>
+          <h2>Ask</h2>
+          <p class="hint">A router agent thinks about your prompt, optimizes it, and picks the best
+            action: direct answer, job search (RAG), database query, or a tool. Cited answers;
+            English in -&gt; English out, Arabic in -&gt; Arabic out.</p>
           <label for="chat-input">Your question</label>
           <textarea id="chat-input" rows="3" placeholder="I am an architectural designer - which jobs fit me?"></textarea>
           <div class="row">
@@ -52,6 +52,10 @@
         <div id="chat-result" class="card hidden">
           <h2>Answer</h2>
           <div id="chat-answer" class="answer"></div>
+          <details id="routing-details" class="hidden">
+            <summary>Routing (thinking layer)</summary>
+            <div id="routing-info" class="meta-grid"></div>
+          </details>
           <h3>Sources</h3>
           <div id="chat-sources" class="meta-grid"></div>
           <details>
@@ -108,6 +112,10 @@
           </div>
         </div>
 
+      </section>
+
+      <!-- ============ System tab ============ -->
+      <section id="tab-system" class="panel hidden">
         <div class="card">
           <h2>Jobs Index (RAG)</h2>
           <p class="hint">The market index stores embeddings of the Supabase job posts.
@@ -118,10 +126,6 @@
             <button id="btn-rebuild" class="ghost">Full rebuild</button>
           </div>
         </div>
-      </section>
-
-      <!-- ============ System tab ============ -->
-      <section id="tab-system" class="panel hidden">
         <div class="card">
           <h2>System health</h2>
           <div id="health-block" class="meta-grid"><span class="muted">loading...</span></div>

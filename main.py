@@ -100,7 +100,7 @@ except Exception as e:
 # ----- Import API Routes -----
 print("📦 Importing API routes...")
 try:
-    from src.api.routes import router as rag_router, set_orchestrator, set_embeddings, set_market_rag
+    from src.api.routes import router as rag_router, set_orchestrator, set_embeddings, set_market_rag, set_smart_ask
 
     print("✅ API routes imported.")
 except Exception as e:
@@ -298,9 +298,30 @@ try:
     from src.rag.market_rag import MarketRAG
 
     jobs_client = SupabaseJobsClient()
-    market_rag = MarketRAG(jobs_client=jobs_client, embeddings=embeddings)
+    market_rag = MarketRAG(jobs_client=jobs_client, embeddings=embeddings,
+                           llm_timeout=180.0)
     set_market_rag(market_rag)
     logger.info("Market RAG initialized (index builds lazily on first ask, or via /v1/market/rebuild).")
+
+    # ----- Smart Router layer (think + optimize prompt + route) -----
+    if os.getenv("ROUTER_ENABLED", "true").strip().lower() in ("1", "true", "yes", "on"):
+        try:
+            from src.agents.router_agent import RouterAgent
+            from src.core.smart_ask import SmartAsk
+
+            router_agent = RouterAgent()
+            smart_ask = SmartAsk(
+                router=router_agent,
+                market_rag=market_rag,
+                jobs_client=jobs_client,
+                llm_timeout=180.0,
+            )
+            set_smart_ask(smart_ask)
+            logger.info("Smart Router initialized (/v1/ask routes normal | rag | database | tools).")
+        except Exception as e:
+            logger.warning("Smart Router not initialized: %s. /v1/ask will return 503.", e)
+    else:
+        logger.info("Smart Router disabled (ROUTER_ENABLED=false) - /v1/market/ask stays available.")
 except Exception as e:
     logger.warning("Market RAG not initialized: %s. /v1/market/* endpoints will return 503.", e)
 

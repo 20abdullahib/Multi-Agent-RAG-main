@@ -114,3 +114,5 @@ redis-local/
 tmp/
 temp/
 ~$*
+# runtime server logs / pyc dropped from index
+_srv_*.txt
