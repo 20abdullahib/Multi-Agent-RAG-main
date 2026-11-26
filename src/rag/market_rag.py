@@ -26,7 +26,7 @@ from typing import Any, Dict, List, Optional
 
 from openai import OpenAI
 
-from src.core.vector_store import VectorStoreManager
+from src.core.vector_store import create_vector_store
 
 logger = logging.getLogger(__name__)
 
@@ -104,15 +104,21 @@ class MarketRAG:
             logger.warning("MarketRAG: no NVIDIA_LLM_API_KEY - answers will return sources only.")
 
         # Dedicated persistent index (separate from the generic rag_documents)
-        self._store = VectorStoreManager(
+        self._store = create_vector_store(
             persist_directory=persist_directory,
             collection_name=collection_name,
             embeddings=embeddings,
             reset_db=False,
         )
 
-        # Manifest: job_id -> md5(job text); makes rebuilds incremental
-        self._manifest_path = self.persist_directory / "manifest.json"
+        # Manifest: job_id -> md5(job text); makes rebuilds incremental.
+        # One manifest PER VECTOR BACKEND (chroma/qdrant) - switching databases
+        # must not let the new (empty) store be skipped as "unchanged".
+        _vdb = (os.getenv("VECTOR_DB") or "chroma").strip().lower()
+        if _vdb in ("", "chroma"):
+            self._manifest_path = self.persist_directory / "manifest.json"
+        else:
+            self._manifest_path = self.persist_directory / f"manifest_{_vdb}.json"
         self._manifest: Dict[str, str] = {}
         if self._manifest_path.exists():
             try:
@@ -179,7 +185,7 @@ class MarketRAG:
         """
         if reset:
             logger.warning("MarketRAG: resetting index at %s...", self.persist_directory)
-            self._store = VectorStoreManager(
+            self._store = create_vector_store(
                 persist_directory=str(self.persist_directory),
                 collection_name=self.collection_name,
                 embeddings=self.embeddings,
@@ -191,6 +197,7 @@ class MarketRAG:
 
         to_add: List[Dict[str, Any]] = []
         changed_ids: List[str] = []
+        pending: Dict[str, str] = {}  # jid -> digest, applied AFTER embedding
         embedded = 0
         unchanged = 0
 
@@ -206,21 +213,38 @@ class MarketRAG:
             if jid in self._manifest:
                 changed_ids.append(jid)
             to_add.append({"id": jid, "text": text, "metadata": self._job_meta(job)})
-            self._manifest[jid] = digest
+            pending[jid] = digest
 
         if changed_ids:
             try:
-                self._store.vector_store.delete(ids=changed_ids)
+                if hasattr(self._store, "delete_ids"):
+                    self._store.delete_ids(changed_ids)
+                else:
+                    self._store.vector_store.delete(ids=changed_ids)
             except Exception as e:
                 logger.warning("MarketRAG: could not delete changed ids: %s", e)
 
         total_new = len(to_add)
+        batch: List[Dict[str, Any]] = []
         for i, doc in enumerate(to_add, 1):
-            # One embedding request per text (NVIDIA rejects multi-text batches).
-            self._store.add_documents([doc])
-            embedded += 1
-            if i % 25 == 0 or i == total_new:
+            # One embedding request per text (NVIDIA rejects multi-text batches),
+            # but writes are BATCHED (32) - one cloud round trip per batch.
+            batch.append(doc)
+            if len(batch) >= 32 or i == total_new:
+                self._store.add_documents(batch)
+                embedded += len(batch)
+                # Mark ONLY successfully embedded jobs as done, then persist -
+                # the sync is resumable if it is interrupted.
+                for doc in batch:
+                    jid = doc["id"]
+                    if jid in pending:
+                        self._manifest[jid] = pending[jid]
                 logger.info("MarketRAG: embedded %s/%s new job(s)...", i, total_new)
+                self._manifest_path.parent.mkdir(parents=True, exist_ok=True)
+                self._manifest_path.write_text(
+                    json.dumps(self._manifest, ensure_ascii=False), encoding="utf-8"
+                )
+                batch = []
 
         self._manifest_path.parent.mkdir(parents=True, exist_ok=True)
         self._manifest_path.write_text(

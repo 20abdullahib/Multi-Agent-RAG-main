@@ -116,3 +116,8 @@ temp/
 ~$*
 # runtime server logs / pyc dropped from index
 _srv_*.txt
+
+# background sync scratch
+_build.py
+_build_out.txt
+_build_err.txt

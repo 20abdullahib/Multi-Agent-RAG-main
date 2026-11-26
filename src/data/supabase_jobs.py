@@ -11,6 +11,7 @@ other module can ignore storage details.
 """
 
 import logging
+import time
 import os
 import re
 from typing import Any, Dict, List, Optional
@@ -66,6 +67,7 @@ class SupabaseJobsClient:
         """
         rows: List[Dict[str, Any]] = []
         offset = 0
+        first_page_attempts = 0
         while True:
             response = requests.get(
                 f"{self.url}/rest/v1/{self.table}",
@@ -80,6 +82,16 @@ class SupabaseJobsClient:
             )
             response.raise_for_status()
             batch = response.json()
+            if not batch and offset == 0 and first_page_attempts < 2:
+                # Rare transient glitch: the cloud REST proxy sometimes returns an
+                # empty first page to long-lived processes - retry, then continue.
+                first_page_attempts += 1
+                logger.warning(
+                    "SupabaseJobsClient: empty first page (attempt %s) - retrying...",
+                    first_page_attempts,
+                )
+                time.sleep(2)
+                continue
             rows.extend(batch)
             if len(batch) < page_size or (limit is not None and len(rows) >= limit):
                 break

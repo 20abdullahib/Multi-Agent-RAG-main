@@ -40,7 +40,7 @@ logger.info("App name (console URL path): /%s", APP_NAME)
 # ----- Import Core Components -----
 print("📦 Importing core components...")
 try:
-    from src.core.vector_store import VectorStoreManager
+    from src.core.vector_store import create_vector_store
     from src.core.orchestrator import GatewayOrchestrator
     from src.core.embeddings import NVIDIAEmbeddings
 
@@ -149,7 +149,7 @@ except Exception as e:
 # ----- Step 2.1: Vector Store (Persistent) -----
 logger.info("📂 Initializing Vector Store...")
 try:
-    vector_store = VectorStoreManager(
+    vector_store = create_vector_store(
         persist_directory="./data/chroma_db",
         embeddings=embeddings,
         model_name=os.getenv("EMBEDDING_MODEL", "nvidia/nemotron-3.5-embed-8b"),

@@ -224,3 +224,36 @@ class VectorStoreManager:
         if search_kwargs is None:
             search_kwargs = {"k": 10}
         return self.vector_store.as_retriever(search_kwargs=search_kwargs)
+
+
+# ----------------------------------------------------------------------
+# Env-driven factory: pick the vector database backend from .env
+#   VECTOR_DB=qdrant -> Qdrant Cloud (online embedding database)
+#   VECTOR_DB=chroma -> local ChromaDB (default; class above, unchanged)
+# ----------------------------------------------------------------------
+def create_vector_store(
+        persist_directory: str = "./data/chroma_db",
+        model_name: str = "nvidia/nemotron-3.5-embed-8b",
+        collection_name: str = "rag_documents",
+        reset_db: bool = False,
+        embeddings: Optional[NVIDIAEmbeddings] = None,
+):
+    """Return the vector store selected by the VECTOR_DB env variable."""
+    backend = os.getenv("VECTOR_DB", "chroma").strip().lower()
+    if backend in ("qdrant", "qdrant_cloud", "qdrant-cloud"):
+        from src.core.qdrant_store import QdrantStore
+
+        return QdrantStore(
+            persist_directory=persist_directory,
+            model_name=model_name,
+            collection_name=collection_name,
+            reset_db=reset_db,
+            embeddings=embeddings,
+        )
+    return VectorStoreManager(
+        persist_directory=persist_directory,
+        model_name=model_name,
+        collection_name=collection_name,
+        reset_db=reset_db,
+        embeddings=embeddings,
+    )

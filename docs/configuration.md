@@ -40,6 +40,19 @@ Every runtime knob in the Multi-Agent RAG system, where it is read, and what it 
 | `EMBEDDING_MODEL` | `nvidia/nemotron-3.5-embed-8b` | Cloud embedding model (NVIDIA API) used by both the `VectorStoreManager` (retrieval) and the `Reasoner` (dedup). `main.py` wires it to both and shares one client |
 | `CROSS_ENCODER_MODEL` | `cross-encoder/ms-marco-MiniLM-L-6-v2` | Cross-encoder used for re-ranking |
 
+### Vector Database (embedding store)
+
+| Variable | Default (in code) | Description |
+|----------|-------------------|-------------|
+| `VECTOR_DB` | `chroma` | `qdrant` = online Qdrant Cloud (embeddings stored online), `chroma` = local ChromaDB. Both implementations are kept; flip the variable to swap |
+| `QDRANT_URL` | (none) | Qdrant cluster endpoint, e.g. `https://<cluster-id>.aws.cloud.qdrant.io` |
+| `QDRANT_API_KEY` | (none) | Qdrant API key (used only when `VECTOR_DB=qdrant`) |
+
+Switching notes: each backend keeps its own collections (`market_jobs`, `rag_documents`).
+After switching, the target index starts empty - the market index auto-syncs on the
+first ask (`MARKET_AUTO_SYNC=True`) or use Sync / Full rebuild in the System tab.
+The ChromaDB code and data remain untouched and usable at any time.
+
 ### App
 
 | Variable | Default (in code) | Description |

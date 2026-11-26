@@ -10,6 +10,7 @@ The market RAG connects the Supabase `jobs` table to the retrieval + LLM stack: 
 | `SUPABASE_PUBLISHABLE_KEY` | Publishable key used for REST reads of `public.jobs` |
 | `SUPABASE_DB_URL` | Direct Postgres connection string (kept for future SQL features, unused by the RAG today) |
 | `MARKET_AUTO_SYNC` | `True` - auto-index new DB rows before each answer |
+| `VECTOR_DB` | `qdrant` or `chroma` - where the job embeddings live (see configuration.md) |
 
 > Reads require the `jobs` table to allow anonymous `select` (RLS policy). Writes never happen through this path.
 
