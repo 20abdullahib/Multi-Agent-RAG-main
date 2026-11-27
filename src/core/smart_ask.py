@@ -34,9 +34,10 @@ GENERAL_SYSTEM_PROMPT = (
     "RULE 1 (highest priority): Respond in the SAME language as the user's "
     "message. An English message gets an English answer; an Arabic message gets "
     "an Arabic answer. Never mix languages.\n"
-    "Keep answers concise and friendly. If the user seems to be looking for work, "
-    "invite them to ask about jobs (for example: 'which architectural designer "
-    "jobs are available?')."
+    "RULE 2: Be conversational. If the user shares or corrects personal "
+    "information (name, profession, skills), acknowledge it naturally in one or "
+    "two sentences. Do NOT list jobs and do NOT search anything unless the user "
+    "explicitly asks to find or see jobs. Keep answers concise and friendly."
 )
 
 DB_SYSTEM_PROMPT = (
@@ -136,7 +137,7 @@ class SmartAsk:
         system_prompt = GENERAL_SYSTEM_PROMPT
         if user_facts:
             facts_line = "; ".join(f"{k}={v}" for k, v in user_facts.items())
-            system_prompt += f"\n\nKnown user facts (use them to personalize): {facts_line}"
+            system_prompt += f"\n\nBackground about the user (may be outdated - if the user states new personal details, accept them as the current truth and never contradict them): {facts_line}. Use this background ONLY if relevant to the current question."
         messages: List[Dict[str, str]] = [{"role": "system", "content": system_prompt}]
         for h in (history or [])[-6:]:
             role = h.get("role")
@@ -205,7 +206,7 @@ class SmartAsk:
         db_system = DB_SYSTEM_PROMPT
         if user_facts:
             facts_line = "; ".join(f"{k}={v}" for k, v in user_facts.items())
-            db_system += f"\n\nKnown user facts (use them to personalize): {facts_line}"
+            db_system += f"\n\nBackground about the user (may be outdated - if the user states new personal details, accept them as the current truth): {facts_line}. Use this ONLY if relevant to the current question."
         messages: List[Dict[str, str]] = [
             {"role": "system", "content": db_system},
             {"role": "user", "content": f"Job rows:\n{context_text}\n\nQuestion: {prompt}"},
@@ -257,6 +258,8 @@ class SmartAsk:
             "Extract durable personal facts about the USER from this exchange.\n"
             "Facts worth keeping: name, profession/job role, skills, location/country,\n"
             "languages spoken, budget preferences, work preferences.\n"
+            "The user's LATEST statements override older facts - e.g. 'I am not X, I am Y' means the fact updates to Y.\n"
+            "Values must be short plain text - never lists, arrays or JSON inside a value (use 'PHP, Laravel, Vue' style).\n"
             "Ignore transient requests and small talk. If there is nothing durable,\n"
             "return an empty object.\n"
             'Respond with ONLY JSON: {"facts": {"fact_name": "value", ...}}'

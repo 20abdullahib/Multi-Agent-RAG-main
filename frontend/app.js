@@ -11,7 +11,11 @@ document.querySelectorAll(".tab").forEach(function (btn) {
     var panel = $("tab-" + btn.dataset.tab);
     if (panel) panel.classList.remove("hidden");
     if (btn.dataset.tab === "system") { refreshSystem(); refreshJobsStatus(); }
-    if (btn.dataset.tab === "chats") { loadChatSessions(); refreshChatMemory(); }
+    if (btn.dataset.tab === "chats") {
+      var sidFromUrl = chatSessionFromUrl();
+      if (sidFromUrl) { openChatSession(sidFromUrl); }
+      else { loadChatSessions(); }
+    }
   });
 });
 
@@ -365,6 +369,25 @@ setInterval(refreshStatus, 30000);
 // ---------------- Chat tab (persistent conversations) ----------------
 var chatState = { currentSessionId: null };
 
+// URL <-> session: /{app}/{session_id} is deep-linkable.
+function chatAppBase() {
+  var segs = location.pathname.split("/").filter(Boolean);
+  return "/" + (segs[0] || "freelancer-assisatant-app");
+}
+function chatSessionFromUrl() {
+  var segs = location.pathname.split("/").filter(Boolean);
+  var sid = segs[1] || "";
+  return /^[0-9a-f]{16,64}$/.test(sid) ? sid : null;
+}
+function setChatUrl(sessionId) {
+  var url = chatAppBase() + (sessionId ? ("/" + sessionId) : "");
+  try { history.pushState({}, "", url); } catch (e) { /* ignore */ }
+}
+window.addEventListener("popstate", function () {
+  var sid = chatSessionFromUrl();
+  if (sid) { openChatSession(sid); }
+});
+
 function renderChatSessions(sessions) {
   var box = $("chat-sessions");
   if (!sessions || !sessions.length) {
@@ -434,26 +457,18 @@ async function openChatSession(id) {
     } else {
       msgs.forEach(function (m) { renderChatMessage(m.role === "user" ? "user" : "assistant", m.content); });
     }
+    setChatUrl(id);
     loadChatSessions();
   } catch (e) {
     toast("Could not load conversation: " + e.message);
   }
 }
 
-async function refreshChatMemory() {
-  try {
-    var facts = await (await fetch("/v1/chat/memory")).json();
-    var keys = Object.keys(facts);
-    $("chat2-memory").textContent = keys.length
-      ? "Remembered: " + keys.map(function (k) { return k + " = " + facts[k]; }).join("; ")
-      : "nothing learned yet";
-  } catch (e) { /* ignore */ }
-}
-
 $("btn-new-chat").addEventListener("click", async function () {
   try {
     var j = await postJson("/v1/chat/sessions", {});
     chatState.currentSessionId = j.session_id;
+    setChatUrl(j.session_id);
     $("chat2-messages").innerHTML = '<div class="muted">New conversation started.</div>';
     loadChatSessions();
   } catch (e) {
@@ -469,6 +484,7 @@ async function sendChatMessage() {
     try {
       var j = await postJson("/v1/chat/sessions", {});
       chatState.currentSessionId = j.session_id;
+      setChatUrl(j.session_id);
       $("chat2-messages").innerHTML = "";
     } catch (e) { toast("Could not create chat: " + e.message); return; }
   }
@@ -484,7 +500,6 @@ async function sendChatMessage() {
     updateLatencyChip(j.latency_ms);
     updateModelChip(j.model);
     loadChatSessions();
-    setTimeout(refreshChatMemory, 4000);
   } catch (e) {
     renderChatMessage("assistant", "(error: " + e.message + ")");
   } finally {

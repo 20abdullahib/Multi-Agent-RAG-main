@@ -37,7 +37,11 @@ ROUTER_SYSTEM_PROMPT = (
     "Available actions (intent):\n"
     '- "normal": greetings, chitchat, thanks, or general-knowledge/opinion '
     "questions that need NO job data (e.g. 'hello', 'what is RAG?', 'who are you?').\n"
-    '- "rag": the user looks for jobs/work/projects or asks about the freelance '
+    '- "normal" ALSO covers personal statements and corrections: when the user '
+    "shares or corrects personal details (e.g. 'my name is ...', 'I am not X, "
+    "I am Y', 'I work with PHP and Laravel'), choose normal - the assistant "
+    "acknowledges and remembers it. Mentioning a profession is NOT a job search.\n"
+    '- "rag": ONLY when the user explicitly asks to find/see/search jobs or work, or asks about the freelance '
     "market (professions, skills, budgets, which job fits me, what is in demand). "
     "Rewrite the message into an effective job-search query: extract the role, "
     "skills, budget hints and recency hints.\n"
@@ -59,6 +63,8 @@ ROUTER_SYSTEM_PROMPT = (
     "the user (Arabic stays Arabic, English stays English).\n"
     "- keywords: 2-6 lowercase single-word search terms.\n"
     "- Use null for every unknown filter field; budget fields are numbers in USD."
+    "- When in doubt between normal and rag, choose normal: a conversational "
+    "reply never wastes the user's time with unwanted listings."
 )
 
 VALID_INTENTS = ("normal", "rag", "database", "tools")

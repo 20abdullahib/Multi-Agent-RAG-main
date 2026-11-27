@@ -393,7 +393,21 @@ logger.info("Mounting frontend web console...")
 try:
     _frontend_dir = Path(__file__).parent / "frontend"
     if _frontend_dir.exists():
-        from fastapi.responses import RedirectResponse
+        from fastapi.responses import FileResponse, RedirectResponse
+
+        # SPA catch-all: real files are served as-is; any other path under the
+        # app (e.g. /{APP_NAME}/{session_id}) returns the console so deep links
+        # to a conversation survive a page refresh.
+        _index_file = _frontend_dir / "index.html"
+        _frontend_root = str(_frontend_dir.resolve())
+
+        @app.get("/" + APP_NAME + "/{rest:path}", include_in_schema=False)
+        async def _spa_console(rest: str = ""):
+            if rest:
+                candidate = (_frontend_dir / rest).resolve()
+                if str(candidate).startswith(_frontend_root) and candidate.is_file():
+                    return FileResponse(candidate)
+            return FileResponse(_index_file)
 
         app.mount(f"/{APP_NAME}", StaticFiles(directory=str(_frontend_dir), html=True),
                   name="frontend")

@@ -248,9 +248,11 @@ class ChatStore:
                 for k, v in facts.items() if str(k).strip() and str(v).strip()]
         if not rows:
             return 0
-        self._rest("POST", "user_memory", body=rows, extra_headers={
-            "Prefer": "resolution=merge-duplicates,return=minimal",
-        })
+        self._rest("POST", "user_memory", body=rows,
+                   params={"on_conflict": "user_id,fact_key"},
+                   extra_headers={
+                       "Prefer": "resolution=merge-duplicates,return=minimal",
+                   })
         logger.info("ChatStore: upserted %s user fact(s).", len(rows))
         return len(rows)
 
