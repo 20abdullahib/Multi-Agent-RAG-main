@@ -53,6 +53,15 @@ After switching, the target index starts empty - the market index auto-syncs on 
 first ask (`MARKET_AUTO_SYNC=True`) or use Sync / Full rebuild in the System tab.
 The ChromaDB code and data remain untouched and usable at any time.
 
+### Chat (persistent conversations + memory)
+
+| Variable | Default (in code) | Description |
+|----------|-------------------|-------------|
+| `CHAT_USER_ID` | `local-user` | Owner of chat sessions and personal facts; replace with real user ids when auth arrives |
+
+Tables `chat_sessions`, `chat_messages` and `user_memory` are auto-created in
+Supabase at startup (see chat-persistence.md). RLS is OFF for the local setup.
+
 ### App
 
 | Variable | Default (in code) | Description |

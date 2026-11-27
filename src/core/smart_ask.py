@@ -73,7 +73,7 @@ class SmartAsk:
         if api_key:
             try:
                 self._llm = OpenAI(api_key=api_key, base_url=base_url,
-                                   timeout=llm_timeout, max_retries=0)
+                                   timeout=llm_timeout, max_retries=2)
             except Exception as e:
                 logger.warning("SmartAsk: LLM client init failed (%s).", e)
 
@@ -83,7 +83,8 @@ class SmartAsk:
     def ask(self, question: str, history: Optional[List[Dict[str, str]]] = None,
             k: Optional[int] = None, temperature: Optional[float] = None,
             max_tokens: Optional[int] = None,
-            thinking: Optional[bool] = None) -> Dict[str, Any]:
+            thinking: Optional[bool] = None,
+            user_facts: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
         """Route + answer. Returns answer plus full routing telemetry."""
         started = time.perf_counter()
         route = self.router.route(question, history)
@@ -104,16 +105,17 @@ class SmartAsk:
 
         if intent == "normal":
             ans = self._answer_general(optimized, history, temperature,
-                                       max_tokens, thinking)
+                                       max_tokens, thinking, user_facts=user_facts)
         elif intent == "database":
             ans = self._answer_database(route, optimized, k, temperature,
-                                        max_tokens, thinking)
+                                        max_tokens, thinking, user_facts=user_facts)
         elif intent == "tools":
             ans = self._answer_tools(route, optimized, history, k,
                                      temperature, max_tokens, thinking)
         else:  # rag
             ans = self.market_rag.ask_market(optimized, history, k,
-                                             temperature, max_tokens, thinking)
+                                             temperature, max_tokens, thinking,
+                                             user_facts=user_facts)
 
         for key in ("answer", "sources", "retrieved", "model", "temperature", "thinking"):
             if key in ans:
@@ -129,8 +131,13 @@ class SmartAsk:
     # Action handlers
     # ------------------------------------------------------------------
     def _answer_general(self, prompt: str, history: Optional[List[Dict[str, str]]],
-                        temperature, max_tokens, thinking) -> Dict[str, Any]:
-        messages: List[Dict[str, str]] = [{"role": "system", "content": GENERAL_SYSTEM_PROMPT}]
+                        temperature, max_tokens, thinking,
+                        user_facts: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
+        system_prompt = GENERAL_SYSTEM_PROMPT
+        if user_facts:
+            facts_line = "; ".join(f"{k}={v}" for k, v in user_facts.items())
+            system_prompt += f"\n\nKnown user facts (use them to personalize): {facts_line}"
+        messages: List[Dict[str, str]] = [{"role": "system", "content": system_prompt}]
         for h in (history or [])[-6:]:
             role = h.get("role")
             content = h.get("content")
@@ -142,7 +149,8 @@ class SmartAsk:
         return ans
 
     def _answer_database(self, route: Dict[str, Any], prompt: str, k,
-                         temperature, max_tokens, thinking) -> Dict[str, Any]:
+                         temperature, max_tokens, thinking,
+                         user_facts: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
         filters = route.get("filters") or {}
         rows: List[Dict[str, Any]] = []
         if self.jobs_client is not None:
@@ -194,8 +202,12 @@ class SmartAsk:
                 "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
             }
 
+        db_system = DB_SYSTEM_PROMPT
+        if user_facts:
+            facts_line = "; ".join(f"{k}={v}" for k, v in user_facts.items())
+            db_system += f"\n\nKnown user facts (use them to personalize): {facts_line}"
         messages: List[Dict[str, str]] = [
-            {"role": "system", "content": DB_SYSTEM_PROMPT},
+            {"role": "system", "content": db_system},
             {"role": "user", "content": f"Job rows:\n{context_text}\n\nQuestion: {prompt}"},
         ]
         ans = self._complete(messages, temperature, max_tokens, thinking)
@@ -236,6 +248,47 @@ class SmartAsk:
             "thinking": thinking,
             "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
         }
+
+    def extract_facts(self, user_message: str, assistant_reply: str) -> Dict[str, str]:
+        """Extract durable personal facts from one exchange (long-term memory)."""
+        if self._llm is None:
+            return {}
+        prompt = (
+            "Extract durable personal facts about the USER from this exchange.\n"
+            "Facts worth keeping: name, profession/job role, skills, location/country,\n"
+            "languages spoken, budget preferences, work preferences.\n"
+            "Ignore transient requests and small talk. If there is nothing durable,\n"
+            "return an empty object.\n"
+            'Respond with ONLY JSON: {"facts": {"fact_name": "value", ...}}'
+        )
+        try:
+            response = self._llm.chat.completions.create(
+                model=self.llm_model,
+                messages=[
+                    {"role": "system", "content": prompt},
+                    {"role": "user", "content":
+                        f"User said: {user_message[:1000]}\n\n"
+                        f"Assistant replied: {assistant_reply[:1000]}"},
+                ],
+                max_tokens=200,
+                temperature=0.0,
+                extra_body={"reasoning_effort": "low"},
+            )
+            import json as _json
+            import re as _re
+            raw = (response.choices[0].message.content or "")
+            match = _re.search(r"\{.*\}", raw, _re.DOTALL)
+            if not match:
+                return {}
+            data = _json.loads(match.group(0))
+            facts = data.get("facts") if isinstance(data, dict) else None
+            if not isinstance(facts, dict):
+                return {}
+            return {str(k)[:60]: str(v)[:300] for k, v in facts.items()
+                    if str(k).strip() and str(v).strip()}
+        except Exception as e:
+            logger.warning("SmartAsk: fact extraction failed: %s", e)
+            return {}
 
     # ------------------------------------------------------------------
     # Shared LLM helper (with thinking-flag fallback)

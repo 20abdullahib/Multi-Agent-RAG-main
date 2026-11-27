@@ -46,10 +46,12 @@ class SupabaseJobsClient:
         self.table = table
 
     def _headers(self) -> Dict[str, str]:
+        # Connection: close avoids dead pooled sockets on flaky networks.
         return {
             "apikey": self.api_key,
             "Authorization": f"Bearer {self.api_key}",
             "Accept": "application/json",
+            "Connection": "close",
         }
 
     def fetch_jobs(self, limit: Optional[int] = None, page_size: int = 500) -> List[Dict[str, Any]]:

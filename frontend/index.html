@@ -14,6 +14,7 @@
     <div class="brand"><span class="brand-badge">FA</span> Freelancer Assistant</div>
     <nav class="side-nav">
       <button class="tab active" data-tab="chat">Ask</button>
+      <button class="tab" data-tab="chats">Chat</button>
       <button class="tab" data-tab="system">System</button>
     </nav>
     <div class="side-spacer"></div>
@@ -112,6 +113,29 @@
           </div>
         </div>
 
+      </section>
+
+      <!-- ============ Chat tab (persistent conversations) ============ -->
+      <section id="tab-chats" class="panel hidden">
+        <div class="chat-layout">
+          <aside class="chat-side">
+            <button id="btn-new-chat" class="primary full-w">+ New chat</button>
+            <div id="chat-sessions" class="session-list"><span class="muted">loading...</span></div>
+            <div class="card mem-card">
+              <h2>Memory</h2>
+              <div id="chat2-memory" class="muted small">nothing learned yet</div>
+            </div>
+          </aside>
+          <div class="chat-main card">
+            <div id="chat2-messages" class="chat-messages">
+              <div class="muted">Create or select a conversation.</div>
+            </div>
+            <div class="chat-input-row">
+              <textarea id="chat2-input" rows="2" placeholder="Type a message... (Enter to send)"></textarea>
+              <button id="btn-chat2-send" class="primary">Send</button>
+            </div>
+          </div>
+        </div>
       </section>
 
       <!-- ============ System tab ============ -->

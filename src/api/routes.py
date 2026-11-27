@@ -10,7 +10,7 @@ import time
 from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, HTTPException, status
 
-from src.models.schemas import Query, AgentResponse, EmbedRequest, EmbedResponse, MarketAskRequest
+from src.models.schemas import Query, AgentResponse, EmbedRequest, EmbedResponse, MarketAskRequest, ChatSessionRequest, ChatMessageRequest
 from src.core.orchestrator import GatewayOrchestrator
 from src.api.streaming import create_sse_stream
 from src.core.embeddings import NVIDIAEmbeddings
@@ -36,6 +36,13 @@ def set_embeddings(emb: NVIDIAEmbeddings) -> None:
 # Global Market RAG instance (set in main.py)
 _market_rag = None
 _smart_ask = None
+_chat_store = None
+
+
+def set_chat_store(store) -> None:
+    """Inject the persistent chat store (sessions, messages, user memory)."""
+    global _chat_store
+    _chat_store = store
 
 
 def set_smart_ask(smart) -> None:
@@ -272,6 +279,140 @@ async def smart_ask_endpoint(payload: MarketAskRequest):
             detail=f"Smart ask failed: {e}",
         )
     return result
+
+
+# ----------------------------------------------------------------------
+# Chat: persistent multi-conversation chats + short/long-term memory
+# ----------------------------------------------------------------------
+@router.get("/chat/sessions")
+async def chat_list_sessions():
+    """List the user's conversations (newest first)."""
+    if _chat_store is None:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                            detail="Chat store is not initialized.")
+    try:
+        return await asyncio.to_thread(_chat_store.list_sessions)
+    except Exception as e:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY,
+                            detail=f"Failed to list sessions: {e}")
+
+
+@router.post("/chat/sessions")
+async def chat_create_session(payload: Optional[ChatSessionRequest] = None):
+    """Create a new conversation."""
+    if _chat_store is None:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                            detail="Chat store is not initialized.")
+    try:
+        title = payload.title if (payload and payload.title) else "New chat"
+        return await asyncio.to_thread(_chat_store.create_session, title)
+    except Exception as e:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY,
+                            detail=f"Failed to create session: {e}")
+
+
+@router.get("/chat/sessions/{session_id}/messages")
+async def chat_get_messages(session_id: str):
+    """Full message history of one conversation."""
+    if _chat_store is None:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                            detail="Chat store is not initialized.")
+    try:
+        return await asyncio.to_thread(_chat_store.get_messages, session_id)
+    except Exception as e:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY,
+                            detail=f"Failed to load messages: {e}")
+
+
+@router.delete("/chat/sessions/{session_id}")
+async def chat_delete_session(session_id: str):
+    """Delete a conversation and all of its messages."""
+    if _chat_store is None:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                            detail="Chat store is not initialized.")
+    try:
+        await asyncio.to_thread(_chat_store.delete_session, session_id)
+        return {"deleted": session_id}
+    except Exception as e:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY,
+                            detail=f"Failed to delete session: {e}")
+
+
+@router.get("/chat/memory")
+async def chat_get_memory():
+    """The personal facts the assistant has learned about the user."""
+    if _chat_store is None:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                            detail="Chat store is not initialized.")
+    try:
+        return await asyncio.to_thread(_chat_store.get_user_facts)
+    except Exception as e:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY,
+                            detail=f"Failed to load memory: {e}")
+
+
+@router.post("/chat/message",
+             summary="Send a chat message (routed via the smart layer, with "
+                     "short-term history + long-term user memory)")
+async def chat_message_endpoint(payload: ChatMessageRequest):
+    """
+    Persistent chat: loads the session's recent messages (short-term memory),
+    the user's personal facts (long-term memory), routes the message through
+    the smart layer, saves both messages, and extracts new facts in the
+    background.
+    """
+    if _chat_store is None or _smart_ask is None:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                            detail="Chat requires both the chat store and the smart router.")
+    try:
+        history_rows = await asyncio.to_thread(
+            _chat_store.get_messages, payload.session_id, None, 10)
+        history = [{"role": r["role"], "content": r["content"]}
+                   for r in history_rows]
+        facts = await asyncio.to_thread(_chat_store.get_user_facts)
+
+        result = await asyncio.wait_for(
+            asyncio.to_thread(
+                _smart_ask.ask, payload.message, history,
+                None, None, None, None, facts
+            ),
+            timeout=300,
+        )
+        reply = result.get("answer", "")
+
+        await asyncio.to_thread(
+            _chat_store.add_message, payload.session_id, "user", payload.message)
+        await asyncio.to_thread(
+            _chat_store.add_message, payload.session_id, "assistant", reply)
+
+        # Long-term memory: extract personal facts in the background.
+        import threading
+
+        def _extract():
+            try:
+                new_facts = _smart_ask.extract_facts(payload.message, reply)
+                if new_facts:
+                    _chat_store.upsert_facts(new_facts)
+            except Exception as ex:
+                logger.warning("Chat fact extraction failed: %s", ex)
+
+        threading.Thread(target=_extract, daemon=True).start()
+
+        return {
+            "session_id": payload.session_id,
+            "reply": reply,
+            "sources": result.get("sources", []),
+            "intent": result.get("intent"),
+            "model": result.get("model"),
+            "latency_ms": result.get("latency_ms"),
+            "usage": result.get("usage"),
+        }
+    except asyncio.TimeoutError:
+        raise HTTPException(status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+                            detail="Chat reply timed out.")
+    except Exception as e:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY,
+                            detail=f"Chat failed: {e}")
 
 
 @router.post("/market/rebuild",

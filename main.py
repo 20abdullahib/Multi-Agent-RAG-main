@@ -106,7 +106,7 @@ except Exception as e:
 # ----- Import API Routes -----
 print("📦 Importing API routes...")
 try:
-    from src.api.routes import router as rag_router, set_orchestrator, set_embeddings, set_market_rag, set_smart_ask
+    from src.api.routes import router as rag_router, set_orchestrator, set_embeddings, set_market_rag, set_smart_ask, set_chat_store
 
     print("✅ API routes imported.")
 except Exception as e:
@@ -330,6 +330,19 @@ try:
             logger.warning("Smart Router not initialized: %s. /v1/ask will return 503.", e)
     else:
         logger.info("Smart Router disabled (ROUTER_ENABLED=false) - /v1/market/ask stays available.")
+
+    # ----- Chat persistence (sessions + messages + long-term user memory) -----
+    try:
+        from src.memory.chat_store import ChatStore
+
+        chat_store = ChatStore()
+        if chat_store.ensure_tables():
+            set_chat_store(chat_store)
+            logger.info("Chat store ready (chat_sessions, chat_messages, user_memory).")
+        else:
+            logger.warning("Chat store tables unavailable - /v1/chat/* will return 503.")
+    except Exception as e:
+        logger.warning("Chat store not initialized: %s. /v1/chat/* will return 503.", e)
 except Exception as e:
     logger.warning("Market RAG not initialized: %s. /v1/market/* endpoints will return 503.", e)
 

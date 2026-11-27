@@ -173,6 +173,17 @@ class MarketAskRequest(BaseModel):
         description="Enable/disable model thinking (reasoning-capable models only)."
     )
 
+class ChatSessionRequest(BaseModel):
+    """Request body for POST /v1/chat/sessions (create a conversation)."""
+    title: Optional[str] = Field(default="New chat", max_length=120)
+
+
+class ChatMessageRequest(BaseModel):
+    """Request body for POST /v1/chat/message."""
+    session_id: str = Field(..., min_length=4, max_length=64)
+    message: str = Field(..., min_length=1, max_length=4000)
+
+
 class EmbedResponse(BaseModel):
     """Response body for POST /v1/embed."""
     model: str = Field(..., description="Cloud embedding model ID (NVIDIA API).")

@@ -11,6 +11,7 @@ document.querySelectorAll(".tab").forEach(function (btn) {
     var panel = $("tab-" + btn.dataset.tab);
     if (panel) panel.classList.remove("hidden");
     if (btn.dataset.tab === "system") { refreshSystem(); refreshJobsStatus(); }
+    if (btn.dataset.tab === "chats") { loadChatSessions(); refreshChatMemory(); }
   });
 });
 
@@ -361,3 +362,137 @@ updateSettingsHint();
 refreshStatus();
 refreshJobsStatus();
 setInterval(refreshStatus, 30000);
+// ---------------- Chat tab (persistent conversations) ----------------
+var chatState = { currentSessionId: null };
+
+function renderChatSessions(sessions) {
+  var box = $("chat-sessions");
+  if (!sessions || !sessions.length) {
+    box.innerHTML = '<span class="muted">No conversations yet.</span>';
+    return;
+  }
+  box.innerHTML = sessions.map(function (s) {
+    var active = s.id === chatState.currentSessionId ? " active" : "";
+    return '<div class="session-item' + active + '" data-id="' + esc(s.id) + '">' +
+      '<span class="s-title">' + esc(s.title || "New chat") + '</span>' +
+      '<button class="s-del" data-del="' + esc(s.id) + '" title="Delete">&#10005;</button>' +
+      '</div>';
+  }).join("");
+  box.querySelectorAll(".session-item").forEach(function (el) {
+    el.addEventListener("click", function (ev) {
+      if (ev.target && ev.target.dataset && ev.target.dataset.del) return;
+      openChatSession(el.dataset.id);
+    });
+  });
+  box.querySelectorAll(".s-del").forEach(function (btn) {
+    btn.addEventListener("click", function (ev) {
+      ev.stopPropagation();
+      var id = btn.dataset.del;
+      if (!confirm("Delete this conversation?")) return;
+      fetch("/v1/chat/sessions/" + id, { method: "DELETE" }).then(function () {
+        if (chatState.currentSessionId === id) {
+          chatState.currentSessionId = null;
+          $("chat2-messages").innerHTML = '<div class="muted">Create or select a conversation.</div>';
+        }
+        loadChatSessions();
+      });
+    });
+  });
+}
+
+async function loadChatSessions() {
+  try {
+    var r = await fetch("/v1/chat/sessions");
+    renderChatSessions(await r.json());
+  } catch (e) {
+    $("chat-sessions").innerHTML = '<span class="muted">unavailable</span>';
+  }
+}
+
+function renderChatMessage(role, text, meta) {
+  var box = $("chat2-messages");
+  var div = document.createElement("div");
+  div.className = "msg msg-" + role;
+  div.textContent = text;
+  if (meta) {
+    var m = document.createElement("div");
+    m.className = "msg-meta";
+    m.textContent = meta;
+    div.appendChild(m);
+  }
+  box.appendChild(div);
+  box.scrollTop = box.scrollHeight;
+}
+
+async function openChatSession(id) {
+  chatState.currentSessionId = id;
+  $("chat2-messages").innerHTML = "";
+  try {
+    var msgs = await (await fetch("/v1/chat/sessions/" + id + "/messages")).json();
+    if (!msgs.length) {
+      $("chat2-messages").innerHTML = '<div class="muted">Say hello to start this conversation.</div>';
+    } else {
+      msgs.forEach(function (m) { renderChatMessage(m.role === "user" ? "user" : "assistant", m.content); });
+    }
+    loadChatSessions();
+  } catch (e) {
+    toast("Could not load conversation: " + e.message);
+  }
+}
+
+async function refreshChatMemory() {
+  try {
+    var facts = await (await fetch("/v1/chat/memory")).json();
+    var keys = Object.keys(facts);
+    $("chat2-memory").textContent = keys.length
+      ? "Remembered: " + keys.map(function (k) { return k + " = " + facts[k]; }).join("; ")
+      : "nothing learned yet";
+  } catch (e) { /* ignore */ }
+}
+
+$("btn-new-chat").addEventListener("click", async function () {
+  try {
+    var j = await postJson("/v1/chat/sessions", {});
+    chatState.currentSessionId = j.session_id;
+    $("chat2-messages").innerHTML = '<div class="muted">New conversation started.</div>';
+    loadChatSessions();
+  } catch (e) {
+    toast("Could not create chat: " + e.message);
+  }
+});
+
+async function sendChatMessage() {
+  var input = $("chat2-input");
+  var text = input.value.trim();
+  if (!text) return;
+  if (!chatState.currentSessionId) {
+    try {
+      var j = await postJson("/v1/chat/sessions", {});
+      chatState.currentSessionId = j.session_id;
+      $("chat2-messages").innerHTML = "";
+    } catch (e) { toast("Could not create chat: " + e.message); return; }
+  }
+  input.value = "";
+  renderChatMessage("user", text);
+  setBusy($("btn-chat2-send"), true, "...");
+  try {
+    var j = await postJson("/v1/chat/message", { session_id: chatState.currentSessionId, message: text });
+    var meta = (j.intent ? j.intent : "") + (j.model ? (j.intent ? " | " : "") + j.model : "") +
+      (j.usage && j.usage.total_tokens ? (" | " + j.usage.total_tokens + " tokens") : "");
+    renderChatMessage("assistant", j.reply || "(no reply)", meta || null);
+    updateUsageChip(j.usage);
+    updateLatencyChip(j.latency_ms);
+    updateModelChip(j.model);
+    loadChatSessions();
+    setTimeout(refreshChatMemory, 4000);
+  } catch (e) {
+    renderChatMessage("assistant", "(error: " + e.message + ")");
+  } finally {
+    setBusy($("btn-chat2-send"), false);
+  }
+}
+
+$("btn-chat2-send").addEventListener("click", sendChatMessage);
+$("chat2-input").addEventListener("keydown", function (ev) {
+  if (ev.key === "Enter" && !ev.shiftKey) { ev.preventDefault(); sendChatMessage(); }
+});

@@ -98,7 +98,7 @@ class MarketRAG:
                 api_key=llm_key,
                 base_url=llm_base_url,
                 timeout=llm_timeout,
-                max_retries=0,  # deterministic timing; failures surface immediately
+                max_retries=2,  # survive transient connection drops on flaky networks
             )
         else:
             logger.warning("MarketRAG: no NVIDIA_LLM_API_KEY - answers will return sources only.")
@@ -307,7 +307,8 @@ class MarketRAG:
     def ask_market(self, question: str, history: Optional[List[Dict[str, str]]] = None,
                    k: Optional[int] = None, temperature: Optional[float] = None,
                    max_tokens: Optional[int] = None,
-                   thinking: Optional[bool] = None) -> Dict[str, Any]:
+                   thinking: Optional[bool] = None,
+                   user_facts: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
         """
         Answer a market question from the indexed job posts.
 
@@ -399,7 +400,11 @@ class MarketRAG:
                 src["relevance"] = card["relevance"]
             sources.append(src)
         context_text = "\n\n".join(context_blocks) if context_blocks else "No job posts available."
-        messages: List[Dict[str, str]] = [{"role": "system", "content": MARKET_SYSTEM_PROMPT}]
+        system_content = MARKET_SYSTEM_PROMPT
+        if user_facts:
+            facts_line = "; ".join(f"{k}={v}" for k, v in user_facts.items())
+            system_content += f"\n\nKnown user facts (use them to personalize): {facts_line}"
+        messages: List[Dict[str, str]] = [{"role": "system", "content": system_content}]
         for h in (history or [])[-6:]:
             role = h.get("role")
             content = h.get("content")
