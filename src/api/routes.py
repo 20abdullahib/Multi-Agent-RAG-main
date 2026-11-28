@@ -38,6 +38,15 @@ _market_rag = None
 _smart_ask = None
 _chat_store = None
 
+# Global Uploads instances (set in main.py) - attached files in chat messages.
+_upload_store = None
+
+
+def set_upload_store(store) -> None:
+    """Inject the uploaded-files registry (used for chat attachments)."""
+    global _upload_store
+    _upload_store = store
+
 
 def set_chat_store(store) -> None:
     """Inject the persistent chat store (sessions, messages, user memory)."""
@@ -371,9 +380,34 @@ async def chat_message_endpoint(payload: ChatMessageRequest):
                    for r in history_rows]
         facts = await asyncio.to_thread(_chat_store.get_user_facts)
 
+        # Optional attachment: id of a file uploaded via /v1/uploads (the
+        # resume picked from the chat + menu). Tell the model about it and
+        # record the friendly filename on the stored user message.
+        message_for_ai = payload.message
+        attachment_name = None
+        if payload.attachment_file_id:
+            if _upload_store is None:
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="Uploads are not initialized on the server.")
+            attached = await asyncio.to_thread(
+                _upload_store.get_file, payload.attachment_file_id)
+            if not attached:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Attached file not found in uploads.")
+            attachment_name = attached.get("filename")
+            message_for_ai = (
+                f"[The user attached their resume file: {attached.get('filename')} "
+                f"({attached.get('mime_type') or 'file'}, "
+                f"{int(attached.get('size_bytes') or 0) // 1024} KB, "
+                f"storage path: {attached.get('storage_path')})]\n\n"
+                + payload.message
+            )
+
         result = await asyncio.wait_for(
             asyncio.to_thread(
-                _smart_ask.ask, payload.message, history,
+                _smart_ask.ask, message_for_ai, history,
                 None, None, None, None, facts
             ),
             timeout=300,
@@ -381,7 +415,8 @@ async def chat_message_endpoint(payload: ChatMessageRequest):
         reply = result.get("answer", "")
 
         await asyncio.to_thread(
-            _chat_store.add_message, payload.session_id, "user", payload.message)
+            _chat_store.add_message, payload.session_id, "user",
+            payload.message, attachment=attachment_name)
         await asyncio.to_thread(
             _chat_store.add_message, payload.session_id, "assistant", reply)
 

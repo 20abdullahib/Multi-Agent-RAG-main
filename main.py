@@ -106,7 +106,7 @@ except Exception as e:
 # ----- Import API Routes -----
 print("📦 Importing API routes...")
 try:
-    from src.api.routes import router as rag_router, set_orchestrator, set_embeddings, set_market_rag, set_smart_ask, set_chat_store
+    from src.api.routes import router as rag_router, set_orchestrator, set_embeddings, set_market_rag, set_smart_ask, set_chat_store, set_upload_store
 
     print("✅ API routes imported.")
 except Exception as e:
@@ -345,6 +345,29 @@ try:
         logger.warning("Chat store not initialized: %s. /v1/chat/* will return 503.", e)
 except Exception as e:
     logger.warning("Market RAG not initialized: %s. /v1/market/* endpoints will return 503.", e)
+
+# ----- Step 2.8: File uploads (CV / resume -> Supabase Storage + uploaded_files) -----
+try:
+    from src.uploads.storage import UploadStorage
+    from src.uploads.store import UploadStore
+    from src.uploads.router import (router as uploads_router, set_upload_storage,
+                                    set_upload_store as set_upload_store_api)
+
+    upload_storage = UploadStorage()
+    upload_store = UploadStore()
+    if upload_store.ensure_tables():
+        if not upload_storage.ensure_bucket():
+            logger.warning("Uploads bucket not ensured - first upload will retry creation.")
+        set_upload_storage(upload_storage)
+        set_upload_store_api(upload_store)   # uploads endpoints (/v1/uploads)
+        set_upload_store(upload_store)       # chat attachments (src/api/routes.py)
+        app.include_router(uploads_router)
+        logger.info("Uploads ready (bucket: %s, table: uploaded_files, endpoints: /v1/uploads).",
+                    upload_storage.bucket)
+    else:
+        logger.warning("Uploads store unavailable - /v1/uploads/* will return 503.")
+except Exception as e:
+    logger.warning("Uploads not initialized: %s. /v1/uploads/* will return 503.", e)
 
 # ----------------------------------------------------------------------
 # 3. Register API Routes

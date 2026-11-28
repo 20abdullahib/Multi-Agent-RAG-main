@@ -25,6 +25,14 @@ when auth arrives. Every row carries `user_id` (`CHAT_USER_ID`, default
   into `user_memory`. These facts are injected into every answer's system prompt,
   in every conversation.
 
+## Attachments (uploads)
+
+Chat messages may carry an uploaded file: the chat `+` menu lets you upload a
+CV / resume or select one from the Uploads tab. The chosen file's id is sent as
+`attachment_file_id`, the stored message gets an `attachment` (filename) column
+value, and the model is informed of the file (name, size, storage path).
+Storage details: [Uploads](uploads.md).
+
 ## Endpoints
 
 | Method | Path | Purpose |

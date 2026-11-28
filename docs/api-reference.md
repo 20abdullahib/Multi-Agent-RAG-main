@@ -185,6 +185,37 @@ curl -N -X POST http://localhost:8000/v1/chat/stream \
 
 ---
 
+## Uploads (CV / resume) - `/v1/uploads`
+
+| Method | Path | Purpose |
+|--------|------|---------|
+| `POST` | `/v1/uploads` | Multipart upload (`file`, optional `kind`, default `resume`). Extension must be in `UPLOAD_ALLOWED_EXTENSIONS` (default `pdf,docx,doc`); size <= `UPLOAD_MAX_SIZE_MB` (default 15 MB). Errors: `400` bad type, `413` too large, `503` not initialized, `502` storage failure |
+| `GET` | `/v1/uploads` | List the user's uploaded files (newest first) |
+| `GET` | `/v1/uploads/{id}/download` | Proxy-download one uploaded file (`404` if unknown id) |
+| `DELETE` | `/v1/uploads/{id}` | Delete the storage object + metadata row |
+
+Success response (200) for the upload - the `uploaded_files` row plus `public_url`:
+
+```json
+{
+  "id": 1,
+  "user_id": "local-user",
+  "filename": "omar_cv.pdf",
+  "storage_path": "local-user/20261128120000_a1b2c3d4_omar_cv.pdf",
+  "mime_type": "application/pdf",
+  "size_bytes": 219541,
+  "kind": "resume",
+  "created_at": "2026-11-28T12:00:00.312+00:00",
+  "public_url": "https://<project>.supabase.co/storage/v1/object/public/uploads/..."
+}
+```
+
+`POST /v1/chat/message` accepts an optional `attachment_file_id` (an id from
+`GET /v1/uploads`): the stored user message gets an `attachment` (filename) and
+the model is told about the file. See [Uploads](uploads.md).
+
+---
+
 ## GET /v1/health
 
 ```json

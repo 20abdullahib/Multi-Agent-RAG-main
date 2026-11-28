@@ -16,6 +16,7 @@ document.querySelectorAll(".tab").forEach(function (btn) {
       if (sidFromUrl) { openChatSession(sidFromUrl); }
       else { loadChatSessions(); }
     }
+    if (btn.dataset.tab === "uploads") { loadUploads(); }
   });
 });
 
@@ -455,7 +456,10 @@ async function openChatSession(id) {
     if (!msgs.length) {
       $("chat2-messages").innerHTML = '<div class="muted">Say hello to start this conversation.</div>';
     } else {
-      msgs.forEach(function (m) { renderChatMessage(m.role === "user" ? "user" : "assistant", m.content); });
+      msgs.forEach(function (m) {
+        var meta = (m.role === "user" && m.attachment) ? ("\uD83D\uDCCE " + m.attachment) : null;
+        renderChatMessage(m.role === "user" ? "user" : "assistant", m.content, meta);
+      });
     }
     setChatUrl(id);
     loadChatSessions();
@@ -489,10 +493,16 @@ async function sendChatMessage() {
     } catch (e) { toast("Could not create chat: " + e.message); return; }
   }
   input.value = "";
-  renderChatMessage("user", text);
+  var attachId = (typeof uploadsState !== "undefined" && uploadsState.selected)
+    ? uploadsState.selected.id : null;
+  renderChatMessage("user", text, attachId && uploadsState.selected
+    ? ("\uD83D\uDCCE " + uploadsState.selected.filename) : null);
   setBusy($("btn-chat2-send"), true, "...");
   try {
-    var j = await postJson("/v1/chat/message", { session_id: chatState.currentSessionId, message: text });
+    var body = { session_id: chatState.currentSessionId, message: text };
+    if (attachId) { body.attachment_file_id = String(attachId); }
+    var j = await postJson("/v1/chat/message", body);
+    if (attachId && typeof setSelectedResume === "function") { setSelectedResume(null); }
     var meta = (j.intent ? j.intent : "") + (j.model ? (j.intent ? " | " : "") + j.model : "") +
       (j.usage && j.usage.total_tokens ? (" | " + j.usage.total_tokens + " tokens") : "");
     renderChatMessage("assistant", j.reply || "(no reply)", meta || null);

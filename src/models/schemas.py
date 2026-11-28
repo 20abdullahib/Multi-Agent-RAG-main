@@ -1,5 +1,5 @@
 # src/models/schemas.py
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, Union
 from datetime import datetime
 from pydantic import BaseModel, Field, model_validator
 
@@ -182,6 +182,12 @@ class ChatMessageRequest(BaseModel):
     """Request body for POST /v1/chat/message."""
     session_id: str = Field(..., min_length=4, max_length=64)
     message: str = Field(..., min_length=1, max_length=4000)
+    attachment_file_id: Optional[Union[str, int]] = Field(
+        default=None,
+        description=("Optional id of an uploaded file (see /v1/uploads) - "
+                     "e.g. the resume selected from the chat + menu. "
+                     "Accepts str or int (uploaded_files.id is bigint)."),
+    )
 
 
 class EmbedResponse(BaseModel):

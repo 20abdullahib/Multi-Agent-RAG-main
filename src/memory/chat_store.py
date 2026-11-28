@@ -39,8 +39,11 @@ DDL = [
         user_id text NOT NULL,
         role text NOT NULL,
         content text NOT NULL,
+        attachment text,
         created_at timestamptz NOT NULL DEFAULT now()
     )""",
+    # Existing databases: add the attachment column (idempotent).
+    "ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS attachment text",
     "CREATE INDEX IF NOT EXISTS idx_chat_messages_session ON chat_messages (session_id)",
     "CREATE INDEX IF NOT EXISTS idx_chat_sessions_user ON chat_sessions (user_id)",
     """CREATE TABLE IF NOT EXISTS user_memory (
@@ -201,12 +204,17 @@ class ChatStore:
     # Messages
     # ------------------------------------------------------------------
     def add_message(self, session_id: str, role: str, content: str,
-                    user_id: Optional[str] = None) -> Dict[str, Any]:
+                    user_id: Optional[str] = None,
+                    attachment: Optional[str] = None) -> Dict[str, Any]:
         uid = user_id or self.default_user_id
-        self._rest("POST", "chat_messages", body={
+        body: Dict[str, Any] = {
             "session_id": session_id, "user_id": uid,
             "role": role, "content": content,
-        })
+        }
+        if attachment:
+            # Friendly filename of an attached upload (path lives in uploaded_files).
+            body["attachment"] = str(attachment)[:200]
+        self._rest("POST", "chat_messages", body=body)
         self.touch_session(session_id, uid)
         # Auto-title from the first user message.
         if role == "user":
@@ -221,7 +229,7 @@ class ChatStore:
                      limit: int = 200) -> List[Dict[str, Any]]:
         uid = user_id or self.default_user_id
         response = self._rest("GET", "chat_messages", params={
-            "select": "role,content,created_at",
+            "select": "role,content,attachment,created_at",
             "session_id": f"eq.{session_id}", "user_id": f"eq.{uid}",
             "order": "created_at.asc",
             "limit": limit,

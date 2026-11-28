@@ -15,6 +15,7 @@
     <nav class="side-nav">
       <button class="tab active" data-tab="chat">Ask</button>
       <button class="tab" data-tab="chats">Chat</button>
+      <button class="tab" data-tab="uploads">Uploads</button>
       <button class="tab" data-tab="system">System</button>
     </nav>
     <div class="side-spacer"></div>
@@ -126,11 +127,38 @@
             <div id="chat2-messages" class="chat-messages">
               <div class="muted">Create or select a conversation.</div>
             </div>
+            <div id="attach-chip" class="attach-chip hidden"></div>
             <div class="chat-input-row">
+              <div class="attach-wrap">
+                <button id="btn-attach" class="attach-btn" title="Attach or select resume">+</button>
+                <div id="attach-menu" class="attach-menu hidden">
+                  <button class="attach-option" id="menu-upload-file">&#128196; Upload file&hellip;</button>
+                  <button class="attach-option" id="menu-select-resume">&#128204; Select resume</button>
+                  <div id="resume-submenu" class="resume-submenu hidden"></div>
+                </div>
+              </div>
               <textarea id="chat2-input" rows="2" placeholder="Type a message... (Enter to send)"></textarea>
               <button id="btn-chat2-send" class="primary">Send</button>
             </div>
           </div>
+        </div>
+      </section>
+
+      <!-- ============ Uploads tab (CV / resume files) ============ -->
+      <section id="tab-uploads" class="panel hidden">
+        <div class="card">
+          <h2>Uploads</h2>
+          <p class="hint">Your CV / resume files. Upload here or from the chat composer
+            (the + button next to the input). Files are stored in the Supabase Storage
+            bucket and registered in the <code>uploaded_files</code> table so the
+            assistant can reference them later.</p>
+          <div id="upload-hero" class="upload-hero" title="Click to upload a file">
+            <div class="upload-hero-plus">+</div>
+            <div class="upload-hero-text">Upload CV / Resume</div>
+            <div class="upload-hero-sub">PDF, DOC, DOCX &middot; size limit set in .env (UPLOAD_MAX_SIZE_MB)</div>
+          </div>
+          <h3>Your files</h3>
+          <div id="uploads-list" class="uploads-list"><span class="muted">loading...</span></div>
         </div>
       </section>
 
@@ -181,6 +209,8 @@
     </footer>
   </div>
 </div>
+<input type="file" id="upload-input" class="hidden" accept=".pdf,.doc,.docx" />
 <script src="app.js"></script>
+<script src="uploads.js"></script>
 </body>
 </html>

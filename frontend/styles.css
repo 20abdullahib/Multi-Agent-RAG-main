@@ -251,3 +251,75 @@ pre {
 .msg-meta { font-size: 11px; color: var(--muted); margin-top: 4px; }
 .chat-input-row { display: flex; gap: 10px; margin-top: 12px; align-items: flex-end; }
 .chat-input-row textarea { flex: 1; }
+
+/* ================= Uploads (CV / resume) - new feature ================= */
+.attach-wrap { position: relative; }
+.attach-btn {
+  width: 40px; height: 40px; border-radius: 50%;
+  border: 1px solid var(--border); background: var(--panel); color: var(--text);
+  font-size: 22px; line-height: 1; cursor: pointer;
+}
+.attach-btn:hover { border-color: var(--accent); color: var(--accent); }
+.attach-menu {
+  position: absolute; bottom: 48px; left: 0; min-width: 240px;
+  background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .35); padding: 6px; z-index: 30;
+}
+.attach-option {
+  display: block; width: 100%; text-align: left; padding: 8px 10px;
+  border: 0; background: transparent; color: var(--text);
+  border-radius: 8px; cursor: pointer; font-size: 14px;
+}
+.attach-option:hover { background: var(--bg); }
+.resume-submenu {
+  border-top: 1px solid var(--border); margin-top: 4px; padding-top: 4px;
+  max-height: 220px; overflow-y: auto;
+}
+.resume-item {
+  display: flex; justify-content: space-between; gap: 8px; width: 100%;
+  text-align: left; padding: 7px 10px; border: 0; background: transparent;
+  color: var(--text); border-radius: 8px; cursor: pointer; font-size: 13px;
+}
+.resume-item:hover { background: var(--bg); }
+.resume-item.selected { color: var(--accent); }
+.resume-empty { padding: 6px 10px; font-size: 12px; }
+.attach-chip {
+  display: flex; align-items: center; gap: 8px; margin: 0 0 8px;
+  padding: 6px 10px; background: var(--panel); border: 1px dashed var(--border);
+  border-radius: 8px; font-size: 13px; width: fit-content;
+}
+.chip-x {
+  border: 0; background: transparent; color: var(--muted);
+  cursor: pointer; font-size: 16px; line-height: 1;
+}
+.chip-x:hover { color: var(--text); }
+.upload-hero {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 6px; padding: 42px 20px; border: 2px dashed var(--border); border-radius: 14px;
+  cursor: pointer; text-align: center; transition: border-color .15s, background .15s;
+}
+.upload-hero:hover { border-color: var(--accent); background: rgba(77, 163, 255, .06); }
+.upload-hero-plus { font-size: 56px; line-height: 1; color: var(--accent); }
+.upload-hero-text { font-size: 16px; font-weight: 600; }
+.upload-hero-sub { font-size: 12px; color: var(--muted); }
+.uploads-list { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.upload-item {
+  display: flex; align-items: center; gap: 10px; padding: 10px 12px;
+  background: var(--bg); border: 1px solid var(--border); border-radius: 10px;
+}
+.upload-item .u-main { flex: 1; min-width: 0; }
+.upload-item .u-name { font-size: 14px; word-break: break-all; }
+.upload-item .u-meta { font-size: 12px; color: var(--muted); margin-top: 2px; }
+.upload-item .u-link { font-size: 12px; color: var(--accent); }
+.upload-item .u-btn {
+  border: 1px solid var(--border); background: transparent; color: var(--text);
+  font-size: 12px; padding: 5px 9px; border-radius: 8px; cursor: pointer;
+  white-space: nowrap;
+}
+.upload-item .u-btn:hover { border-color: var(--accent); color: var(--accent); }
+.upload-item .u-del:hover { border-color: var(--bad); color: var(--bad); }
+.badge {
+  font-size: 10px; font-weight: 700; letter-spacing: .5px; padding: 3px 6px;
+  border-radius: 6px; background: rgba(77, 163, 255, .15); color: var(--accent);
+  text-transform: uppercase;
+}

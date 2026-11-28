@@ -31,6 +31,7 @@ The system ships with Redis response caching, in-process conversation memory, Se
 | 11 | [Market RAG](market-rag.md) | Supabase-backed market RAG: env vars, endpoints, indexing |
 | 12 | [Smart Router](smart-router.md) | Thinking layer: prompt optimization + intent routing (normal/rag/database/tools) |
 | 13 | [Chat](chat-persistence.md) | Persistent conversations, short/long-term memory, personal facts in Supabase |
+| 14 | [Uploads](uploads.md) | CV / resume uploads: Supabase Storage bucket, `uploaded_files` table, chat `+` menu, Uploads tab |
 
 ---
 
@@ -79,6 +80,7 @@ python main.py
 | Web console (sidebar nav: Ask / System, model controls for temperature + thinking, bottom status bar with tokens + latency + model) | `frontend/`, served at `/{APP_NAME}` by FastAPI StaticFiles (root + dash-less variants redirect) |
 | Retrieval evaluation (Precision@5, Recall@5, MRR, Hit Rate) | `src/evaluation/metrics.py`, `scripts/` |
 | Graceful degradation (cache, memory, planner LLM, and answer model can all fail without crashing the API) | `main.py`, orchestrator |
+| File uploads (CV / resume): chat `+` menu + Uploads tab, Supabase Storage bucket auto-created, paths saved in `uploaded_files` | `src/uploads/`, `frontend/uploads.js` |
 
 ---
 

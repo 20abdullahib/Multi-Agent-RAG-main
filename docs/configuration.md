@@ -94,6 +94,17 @@ Supabase at startup (see chat-persistence.md). RLS is OFF for the local setup.
 |----------|-------------------|-------------|
 | `MAX_HISTORY` | `10` | Maximum messages kept per session (user + assistant counted together) |
 
+### File uploads (CV / resume)
+
+| Variable | Default | Notes |
+|---|---|---|
+| `UPLOAD_MAX_SIZE_MB` | `15` | Maximum accepted upload size in megabytes |
+| `UPLOAD_ALLOWED_EXTENSIONS` | `pdf,docx,doc` | Accepted file types (PDF and DOC/DOCX only) |
+| `UPLOAD_BUCKET` | `uploads` | Supabase Storage bucket (auto-created if missing) |
+
+Uses the shared `SUPABASE_URL` / `SUPABASE_PUBLISHABLE_KEY` / `SUPABASE_DB_URL`.
+See [Uploads](uploads.md) for the full feature documentation.
+
 ### Optional / External
 
 | Variable | Description |
