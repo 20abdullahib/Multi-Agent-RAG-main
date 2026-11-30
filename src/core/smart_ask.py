@@ -85,7 +85,8 @@ class SmartAsk:
             k: Optional[int] = None, temperature: Optional[float] = None,
             max_tokens: Optional[int] = None,
             thinking: Optional[bool] = None,
-            user_facts: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
+            user_facts: Optional[Dict[str, str]] = None,
+            attachment: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         """Route + answer. Returns answer plus full routing telemetry."""
         started = time.perf_counter()
         route = self.router.route(question, history)
@@ -112,7 +113,8 @@ class SmartAsk:
                                         max_tokens, thinking, user_facts=user_facts)
         elif intent == "tools":
             ans = self._answer_tools(route, optimized, history, k,
-                                     temperature, max_tokens, thinking)
+                                     temperature, max_tokens, thinking,
+                                     attachment=attachment)
         else:  # rag
             ans = self.market_rag.ask_market(optimized, history, k,
                                              temperature, max_tokens, thinking,
@@ -217,7 +219,8 @@ class SmartAsk:
 
     def _answer_tools(self, route: Dict[str, Any], prompt: str,
                       history: Optional[List[Dict[str, str]]], k,
-                      temperature, max_tokens, thinking) -> Dict[str, Any]:
+                      temperature, max_tokens, thinking,
+                      attachment: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         tool_name = route.get("tool")
         entry = TOOLS.get(tool_name) if tool_name else None
         if entry is None:
@@ -225,7 +228,13 @@ class SmartAsk:
             return self.market_rag.ask_market(prompt, history, k,
                                               temperature, max_tokens, thinking)
         try:
-            tool_result = entry["fn"](prompt, route.get("filters") or {})
+            try:
+                # Newer tool signature: (prompt, filters, attachment).
+                tool_result = entry["fn"](prompt, route.get("filters") or {},
+                                          attachment)
+            except TypeError:
+                # Legacy 2-arg tools: (prompt, filters).
+                tool_result = entry["fn"](prompt, route.get("filters") or {})
         except Exception as e:
             logger.warning("SmartAsk: tool %r failed (%s) - falling back to rag.", tool_name, e)
             return self.market_rag.ask_market(prompt, history, k,

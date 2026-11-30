@@ -60,6 +60,44 @@ def set_smart_ask(smart) -> None:
     _smart_ask = smart
 
 
+def get_upload_store():
+    """Uploads registry (None when uploads are not initialized)."""
+    return _upload_store
+
+
+def _auto_extract_note(attachment: dict) -> str:
+    """
+    Run the ATS tool's extraction for a freshly attached file (best effort).
+
+    Returns a short note for the AI context describing what was extracted;
+    empty string when the tools package is unavailable or extraction failed -
+    chat must never break because of this.
+    """
+    try:
+        from src.tools.ats.ats_tool import auto_extract_for_attachment
+
+        info = auto_extract_for_attachment(attachment)
+        if not info:
+            return ""
+        summary = (info.get("summary") or "").strip()
+        if info.get("kind") == "resume" and info.get("structured"):
+            s = info["structured"]
+            bits = []
+            if s.get("full_name"):
+                bits.append(f"name: {s['full_name']}")
+            if s.get("skills"):
+                bits.append("skills: " + ", ".join(str(x) for x in s["skills"][:12]))
+            if s.get("total_years_experience"):
+                bits.append(f"~{s['total_years_experience']} yrs experience")
+            line = "; ".join(bits)
+            return (f"[Extracted from {attachment.get('filename')}: {line}. "
+                    f"Summary: {summary}]") if line else f"[File processed: {summary}]"
+        return f"[Attached file processed - summary: {summary}]"
+    except Exception as e:
+        logger.warning("Attachment auto-extraction failed: %s", e)
+        return ""
+
+
 def set_market_rag(rag) -> None:
     """Dependency injection: set the Market RAG instance (called once at startup)."""
     global _market_rag
@@ -385,6 +423,7 @@ async def chat_message_endpoint(payload: ChatMessageRequest):
         # record the friendly filename on the stored user message.
         message_for_ai = payload.message
         attachment_name = None
+        attachment = None
         if payload.attachment_file_id:
             if _upload_store is None:
                 raise HTTPException(
@@ -397,18 +436,22 @@ async def chat_message_endpoint(payload: ChatMessageRequest):
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail="Attached file not found in uploads.")
             attachment_name = attached.get("filename")
-            message_for_ai = (
-                f"[The user attached their resume file: {attached.get('filename')} "
-                f"({attached.get('mime_type') or 'file'}, "
-                f"{int(attached.get('size_bytes') or 0) // 1024} KB, "
-                f"storage path: {attached.get('storage_path')})]\n\n"
-                + payload.message
-            )
+            attachment = dict(attached)
+            # Tools layer: extract the attached file's contents (CV profile or
+            # document summary) so the AI can answer with real file info.
+            extraction_note = await asyncio.to_thread(
+                _auto_extract_note, attachment)
+            prefix = (f"[The user attached the file: {attachment_name} "
+                      f"({attached.get('mime_type') or 'file'}, "
+                      f"{int(attached.get('size_bytes') or 0) // 1024} KB)]")
+            if extraction_note:
+                prefix += "\n" + extraction_note
+            message_for_ai = prefix + "\n\n" + payload.message
 
         result = await asyncio.wait_for(
             asyncio.to_thread(
                 _smart_ask.ask, message_for_ai, history,
-                None, None, None, None, facts
+                None, None, None, None, facts, attachment
             ),
             timeout=300,
         )

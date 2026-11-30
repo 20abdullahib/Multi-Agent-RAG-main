@@ -105,6 +105,28 @@ Supabase at startup (see chat-persistence.md). RLS is OFF for the local setup.
 Uses the shared `SUPABASE_URL` / `SUPABASE_PUBLISHABLE_KEY` / `SUPABASE_DB_URL`.
 See [Uploads](uploads.md) for the full feature documentation.
 
+### Tools / OCR / ATS
+
+| Variable | Default | Notes |
+|---|---|---|
+| `OCR_ENABLED` | `True` | NVIDIA vision OCR fallback for scanned PDFs / images |
+| `OCR_BASE_URL` | `https://integrate.api.nvidia.com/v1` | OCR API base URL |
+| `OCR_API_KEY` | *(falls back to `NVIDIA_LLM_API_KEY`)* | OCR API key |
+| `OCR_MODEL` | `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning` | Vision model used for OCR |
+| `OCR_MAX_TOKENS` | `65536` | Completion cap per OCR request |
+| `OCR_REASONING_BUDGET` | `16384` | Thinking budget for the OCR model |
+| `OCR_TEMPERATURE` / `OCR_TOP_P` | `0.6` / `0.95` | OCR sampling parameters |
+| `OCR_TIMEOUT` | `180` | Seconds per OCR request |
+| `OCR_MIN_TEXT_CHARS` | `200` | Below this PDF text-layer length, fall back to OCR |
+| `OCR_MAX_PAGES` | `6` | Maximum pages sent to OCR |
+| `ATS_EXTRACT_MODEL` | *(falls back to `ANSWER_MODEL`)* | LLM used for resume profile extraction |
+| `ATS_EXTRACT_MAX_TOKENS` | `2048` | Profile extraction token cap |
+| `ATS_SUMMARY_MAX_TOKENS` | `400` | Document summary token cap |
+| `ATS_SHORTLIST_THRESHOLD` | `70` | ATS score >= this -> `Shortlist` |
+| `ATS_REVIEW_THRESHOLD` | `40` | ATS score >= this -> `Review`, else `Reject` |
+
+See [Tools](tools.md) for the tools system and the ATS tool documentation.
+
 ### Optional / External
 
 | Variable | Description |

@@ -76,6 +76,16 @@ VALID_INTENTS = ("normal", "rag", "database", "tools")
 # ---------------------------------------------------------------------------
 TOOLS: Dict[str, Dict[str, Any]] = {}
 
+# Compact tool docs injected at startup from the Supabase tools_registry
+# table (src/tools/registry.py) - richer than the in-memory TOOLS map.
+_REGISTRY_PROMPT: Optional[str] = None
+
+
+def set_tools_prompt(text: Optional[str]) -> None:
+    """Publish the registry-built tool list for the router system prompt."""
+    global _REGISTRY_PROMPT
+    _REGISTRY_PROMPT = (text or "").strip() or None
+
 
 def register_tool(name: str, description: str, fn) -> None:
     """Register a tool so the Router Agent can route prompts to it."""
@@ -84,6 +94,8 @@ def register_tool(name: str, description: str, fn) -> None:
 
 
 def _tools_list_text() -> str:
+    if _REGISTRY_PROMPT:
+        return _REGISTRY_PROMPT
     if not TOOLS:
         return "(none registered yet)"
     return "; ".join(f"{n}: {t['description']}" for n, t in TOOLS.items())

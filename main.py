@@ -369,6 +369,36 @@ try:
 except Exception as e:
     logger.warning("Uploads not initialized: %s. /v1/uploads/* will return 503.", e)
 
+# ----- Step 2.9: Tools (registry table + built-in tools; first tool: ATS) -----
+try:
+    from src.tools import register_builtin_tools
+    from src.tools.api import router as tools_api_router
+
+    # file_extractions table for the ATS tool (best-effort; the ATS
+    # endpoints re-run ensure_table on demand when this fails).
+    try:
+        from src.tools.ats.store import ExtractionStore
+
+        ExtractionStore().ensure_table()
+        logger.info("Tools: file_extractions table ready.")
+    except Exception as e:
+        logger.warning("Tools: file_extractions table not ready: %s", e)
+
+    tools_status = register_builtin_tools()
+    app.include_router(tools_api_router)
+    if tools_status.get("registered"):
+        from src.tools.ats.router import router as ats_tools_router
+        app.include_router(ats_tools_router)
+        logger.info("Tools ready: registry=%s, seeded=%s, tools=%s "
+                    "(endpoints: /v1/tools, /v1/tools/ats/*)",
+                    tools_status.get("registry"), tools_status.get("seeded"),
+                    tools_status.get("registered"))
+    else:
+        logger.warning("Tools: no built-in tools registered - /v1/tools/* "
+                       "will be empty.")
+except Exception as e:
+    logger.warning("Tools not initialized: %s. /v1/tools/* will return 503.", e)
+
 # ----------------------------------------------------------------------
 # 3. Register API Routes
 # ----------------------------------------------------------------------

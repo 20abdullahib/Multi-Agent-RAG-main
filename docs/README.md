@@ -32,6 +32,7 @@ The system ships with Redis response caching, in-process conversation memory, Se
 | 12 | [Smart Router](smart-router.md) | Thinking layer: prompt optimization + intent routing (normal/rag/database/tools) |
 | 13 | [Chat](chat-persistence.md) | Persistent conversations, short/long-term memory, personal facts in Supabase |
 | 14 | [Uploads](uploads.md) | CV / resume uploads: Supabase Storage bucket, `uploaded_files` table, chat `+` menu, Uploads tab |
+| 15 | [Tools](tools.md) | Tools system: `tools_registry` table, per-tool folders, ATS resume analyzer + NVIDIA OCR |
 
 ---
 

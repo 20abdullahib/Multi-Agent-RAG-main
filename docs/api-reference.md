@@ -17,6 +17,11 @@ There is **no authentication** on the API - see the [Deployment](deployment.md) 
 | `GET` | `/v1/embed/info` | Embedding model info (web console probe) |
 | `POST` | `/v1/chat` | Run the full RAG pipeline, JSON response |
 | `POST` | `/v1/chat/stream` | Run the pipeline, stream the answer via SSE |
+| `GET` | `/v1/tools` | List registered tools with full docs (`tools_registry`) |
+| `GET` | `/v1/tools/{name}` | One tool's documentation |
+| `POST` | `/v1/tools/ats/extract/{file_id}` | Extract a stored upload (ATS tool) |
+| `GET` | `/v1/tools/ats/profile/{file_id}` | Fetch a stored ATS extraction |
+| `POST` | `/v1/tools/ats/score` | ATS score: stored resume vs job description |
 | `GET` | `/v1/health` | Lightweight API-level health probe |
 
 ---
@@ -211,8 +216,89 @@ Success response (200) for the upload - the `uploaded_files` row plus `public_ur
 ```
 
 `POST /v1/chat/message` accepts an optional `attachment_file_id` (an id from
-`GET /v1/uploads`): the stored user message gets an `attachment` (filename) and
-the model is told about the file. See [Uploads](uploads.md).
+`GET /v1/uploads`): the stored user message gets an `attachment` (filename),
+the ATS tool best-effort extracts the file (profile for resumes, summary for
+other documents) and the model is told about it. See [Uploads](uploads.md)
+and [Tools](tools.md).
+
+---
+
+## Tools - `/v1/tools`
+
+Tool documentation lives in the Supabase `tools_registry` table (seeded from
+`src/tools/registry.py` at startup); the LLM router reads it to decide when to
+route a prompt to a tool. See [Tools](tools.md).
+
+| Method | Path | Purpose |
+|--------|------|---------|
+| `GET` | `/v1/tools` | All registered tools with docs (`503` if the registry is down) |
+| `GET` | `/v1/tools/{name}` | One tool's doc (`404` unknown name) |
+
+### POST /v1/tools/ats/extract/{file_id}
+
+Extracts a stored upload now (PDF text layer -> NVIDIA OCR fallback, DOCX,
+TXT, images). Response 200 - the stored `file_extractions` row:
+
+```json
+{
+  "file_id": 3,
+  "extraction": {
+    "id": 1,
+    "file_id": 3,
+    "user_id": "local-user",
+    "filename": "sample_resume.pdf",
+    "kind": "resume",
+    "text_chars": 418,
+    "structured": {
+      "skills": ["python", "sql", "aws", "kubernetes"],
+      "summary": "Sarah Ahmed is a Senior Data Engineer ...",
+      "education": [{ "degree": "B.Sc. Computer Science", "year": "2018" }],
+      "total_years_experience": 8
+    }
+  }
+}
+```
+
+Errors: `404` unknown id, `415` unsupported file type.
+
+### GET /v1/tools/ats/profile/{file_id}
+
+Returns the stored extraction without re-parsing; `404` if not extracted yet.
+
+### POST /v1/tools/ats/score
+
+```json
+{
+  "file_id": 3,
+  "job_description": "Senior Data Engineer. Requirements: 5+ years Python, SQL, ETL, AWS..."
+}
+```
+
+Response 200 - the raw scoring report (the chat tool wraps the same report in
+a formatted bilingual `answer`):
+
+```json
+{
+  "file_id": 3,
+  "filename": "sample_resume.pdf",
+  "report": {
+    "decision": "Shortlist",
+    "score": 91.0,
+    "breakdown": { "must_have_pct": 100.0, "nice_to_have_pct": 100.0, "experience_points": 10.0 },
+    "matched_must_have": ["airflow", "aws", "docker", "etl", "kubernetes", "python", "spark", "sql"],
+    "missing_must_have": [],
+    "experience": { "profile_years": 8.0, "required_years": 5, "ok": true },
+    "knockouts": [{ "rule": "minimum 5 year(s) of experience", "ok": true }],
+    "gaps": [],
+    "tips": ["The resume covers the requirements - ..."]
+  }
+}
+```
+
+Decision thresholds: score >= `ATS_SHORTLIST_THRESHOLD` (70) -> `Shortlist`,
+>= `ATS_REVIEW_THRESHOLD` (40) -> `Review`, else `Reject`.
+`404` when the file has no stored extraction yet (extract first);
+`400` when no job description can be parsed from the request.
 
 ---
 
