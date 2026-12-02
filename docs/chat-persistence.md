@@ -23,7 +23,21 @@ when auth arrives. Every row carries `user_id` (`CHAT_USER_ID`, default
 - **Long-term**: after each exchange, a background LLM call extracts durable
   personal facts (name, profession, skills, location, languages, preferences)
   into `user_memory`. These facts are injected into every answer's system prompt,
-  in every conversation.
+  in every conversation. The chat endpoint sends them *stamped* with their
+  last-updated date (`skills=... (from 2026-11-30)`) so the model can prefer
+  fresh facts over stale ones.
+- **CV facts (deterministic)**: attaching a CV also writes its profile
+  (name, location, skills, languages, education, certifications, experience
+  years) directly into `user_memory`, overwriting stale facts - attaching a CV
+  is the user's explicit "save this about me" act. Free-text statements made
+  afterwards still win, because the background extractor runs on every exchange.
+  The extractor also receives the CV context note, so corrections like
+  "no - the ones in my CV" resolve to the real values.
+- **CV profile recall**: on turns without an attachment, the latest extracted
+  CV profile is re-injected into the message context (compact bracketed note),
+  so follow-up questions ("what are my certificates?") are answered from the
+  stored extraction. Job-match questions ("best job based on my skills")
+  additionally seed the market retrieval query with the user's skills.
 
 ## Attachments (uploads)
 

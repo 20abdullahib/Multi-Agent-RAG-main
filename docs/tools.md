@@ -59,8 +59,13 @@ Registration happens in `register_builtin_tools()`:
 Two modes, chosen automatically from the prompt:
 
 - **Extract** - parses the attached resume into a structured profile
-  (name, contact, skills, experience, education, certifications,
-  languages, total years). Stored in `file_extractions`.
+  (name, contact, skills, languages, education, certifications
+  `[name, issuer, date, url]`, experience, links, total years).
+  Stored in `file_extractions` **and** written to long-term memory
+  (`user_memory`): the CV acts as the user's latest declaration, so its
+  facts overwrite stale ones. Rows extracted before the certifications
+  schema are re-extracted automatically on the next attach/score call
+  (a cached row without a `certifications` key is treated as stale).
 - **Score** - parses the job description in the prompt (or `job_description`
   field), then rule-scores the stored resume:
   - must-have skills 70% weight (70% coverage = full points)
@@ -81,9 +86,14 @@ When a message carries `attachment_file_id`, `routes.py` fetches the upload
 record and calls `auto_extract_for_attachment()` (best-effort, never fails
 the chat):
 
-- resume -> `[Extracted from <file>: name ...; skills ...]` context note
+- resume -> `[The user's CV "<filename>": name ...; skills ...; education ...; certifications ...]` context note
 - other docs -> `[Attached file processed - summary: ...]`
 - extraction failure -> empty note, chat proceeds normally
+
+The same profile note is **re-injected on every follow-up turn without an
+attachment** (`_latest_profile_note()` in `routes.py`, reading the latest
+`file_extractions` row), so the assistant keeps answering from the CV data
+after the attach turn.
 
 The full attachment record is also passed through `SmartAsk.ask(...,
 attachment=...)` so the routed tool receives it directly.

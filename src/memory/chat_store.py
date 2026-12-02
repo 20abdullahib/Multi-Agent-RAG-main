@@ -247,6 +247,25 @@ class ChatStore:
         })
         return {row["fact_key"]: row["fact_value"] for row in response.json()}
 
+    def get_user_facts_stamped(self, user_id: Optional[str] = None) -> Dict[str, str]:
+        """Facts with their last-updated date appended (chat context form).
+
+        Example: {"skills": "c#, python (from 2026-11-30)"} - lets the LLM
+        prefer fresh facts over stale ones instead of guessing which is newer.
+        """
+        uid = user_id or self.default_user_id
+        response = self._rest("GET", "user_memory", params={
+            "select": "fact_key,fact_value,updated_at", "user_id": f"eq.{uid}",
+            "order": "updated_at.desc", "limit": 100,
+        })
+        out: Dict[str, str] = {}
+        for row in response.json():
+            value = str(row.get("fact_value") or "")
+            updated = str(row.get("updated_at") or "")[:10]
+            out[row["fact_key"]] = (f"{value} (from {updated})"
+                                    if value and updated else value)
+        return out
+
     def upsert_facts(self, facts: Dict[str, str],
                      user_id: Optional[str] = None) -> int:
         """Merge facts into user_memory (upsert on user_id+fact_key)."""

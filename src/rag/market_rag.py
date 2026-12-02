@@ -42,6 +42,21 @@ MARKET_SYSTEM_PROMPT = (
     "Only say that nothing was found if NO job post in the context is relevant - never invent jobs, budgets, skills, or dates."
 )
 
+# Hints that the question is about the user's own profile/skills. When one of
+# these appears and we know the user's skills (long-term memory), the retrieval
+# query is seeded with them - a bare "best job based on my skills" query carries
+# no skills, so it would otherwise retrieve nothing skill-specific.
+_USER_PROFILE_HINTS = (
+    "my skill", "my cv", "my resume", "my profile", "my experience",
+    "for me", "based on my", "suitable for me", "fit me", "matches me",
+    "مهاراتي", "سيرتي", "مناسب لي", "خبرتي",
+)
+
+
+def _mentions_user_profile(question: str) -> bool:
+    low = (question or "").lower()
+    return any(hint in low for hint in _USER_PROFILE_HINTS)
+
 
 class MarketRAG:
     """
@@ -329,9 +344,18 @@ class MarketRAG:
         top_k = k or self.k_default
 
         # ---- channel 1: semantic search over the local index ----
+        # Seed the retrieval query with the user's skills when the question is
+        # about their own profile ("best job based on my skills"). The answer
+        # prompt gets the facts either way, but retrieval needs them spelled
+        # out (strip the "(from ...)" freshness stamp first).
+        search_question = question
+        skills_fact = re.sub(r"\s*\(from [\d-]+\)\s*$", "",
+                             str((user_facts or {}).get("skills") or ""))
+        if skills_fact and _mentions_user_profile(question):
+            search_question = f"{question} skills: {skills_fact}"
         cards: List[Dict[str, Any]] = []
         seen_ids = set()
-        for doc in self._store.search(question, top_k=top_k):
+        for doc in self._store.search(search_question, top_k=top_k):
             meta = doc.metadata or {}
             jid = str(meta.get("job_id", doc.id))
             if jid in seen_ids:

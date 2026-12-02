@@ -87,7 +87,12 @@ class SmartAsk:
             thinking: Optional[bool] = None,
             user_facts: Optional[Dict[str, str]] = None,
             attachment: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-        """Route + answer. Returns answer plus full routing telemetry."""
+        """Route + answer. Returns answer plus full routing telemetry.
+
+        attachment: the chat endpoint passes the attached upload (when any) so
+        tools can act on it directly; normal/rag/database answers get the CV
+        context through user_facts + the profile note injected in routes.py.
+        """
         started = time.perf_counter()
         route = self.router.route(question, history)
         intent = route.get("intent", "rag")
@@ -259,8 +264,14 @@ class SmartAsk:
             "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
         }
 
-    def extract_facts(self, user_message: str, assistant_reply: str) -> Dict[str, str]:
-        """Extract durable personal facts from one exchange (long-term memory)."""
+    def extract_facts(self, user_message: str, assistant_reply: str,
+                      extra_context: Optional[str] = None) -> Dict[str, str]:
+        """Extract durable personal facts from one exchange (long-term memory).
+
+        extra_context: known CV/file data injected by the chat endpoint, so
+        corrections like "no - the ones in my CV" resolve to the real values
+        instead of extracting nothing.
+        """
         if self._llm is None:
             return {}
         prompt = (
@@ -268,19 +279,26 @@ class SmartAsk:
             "Facts worth keeping: name, profession/job role, skills, location/country,\n"
             "languages spoken, budget preferences, work preferences.\n"
             "The user's LATEST statements override older facts - e.g. 'I am not X, I am Y' means the fact updates to Y.\n"
+            "If the user refers to their attached CV/file and extracted CV data is\n"
+            "given below, take the facts from that data instead of guessing.\n"
             "Values must be short plain text - never lists, arrays or JSON inside a value (use 'PHP, Laravel, Vue' style).\n"
             "Ignore transient requests and small talk. If there is nothing durable,\n"
             "return an empty object.\n"
             'Respond with ONLY JSON: {"facts": {"fact_name": "value", ...}}'
         )
         try:
+            context_block = ""
+            if extra_context:
+                context_block = (f"\n\nExtracted CV/file data for reference: "
+                                 f"{str(extra_context)[:800]}")
             response = self._llm.chat.completions.create(
                 model=self.llm_model,
                 messages=[
                     {"role": "system", "content": prompt},
                     {"role": "user", "content":
                         f"User said: {user_message[:1000]}\n\n"
-                        f"Assistant replied: {assistant_reply[:1000]}"},
+                        f"Assistant replied: {assistant_reply[:1000]}"
+                        f"{context_block}"},
                 ],
                 max_tokens=200,
                 temperature=0.0,

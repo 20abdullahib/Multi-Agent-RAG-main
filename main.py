@@ -426,7 +426,6 @@ async def health_check():
         "vector_db_path": str(vector_store.persist_directory),
         "vector_db_documents": vector_store.count(),
         "answer_model": answer.model_name,
-        "device": answer.device,
         "cache_enabled": cache.enabled if hasattr(cache, 'enabled') else False,
         "cache_stats": cache.stats() if hasattr(cache, 'stats') and cache.enabled else {"enabled": False},
         "memory_stats": memory.stats() if hasattr(memory, 'stats') else {},

@@ -74,27 +74,44 @@ def _auto_extract_note(attachment: dict) -> str:
     chat must never break because of this.
     """
     try:
-        from src.tools.ats.ats_tool import auto_extract_for_attachment
+        from src.tools.ats.ats_tool import auto_extract_for_attachment, \
+            profile_context_note
 
         info = auto_extract_for_attachment(attachment)
         if not info:
             return ""
         summary = (info.get("summary") or "").strip()
         if info.get("kind") == "resume" and info.get("structured"):
-            s = info["structured"]
-            bits = []
-            if s.get("full_name"):
-                bits.append(f"name: {s['full_name']}")
-            if s.get("skills"):
-                bits.append("skills: " + ", ".join(str(x) for x in s["skills"][:12]))
-            if s.get("total_years_experience"):
-                bits.append(f"~{s['total_years_experience']} yrs experience")
-            line = "; ".join(bits)
-            return (f"[Extracted from {attachment.get('filename')}: {line}. "
-                    f"Summary: {summary}]") if line else f"[File processed: {summary}]"
+            note = profile_context_note(info["structured"],
+                                        attachment.get("filename") or "")
+            if note:
+                return f"{note} Summary: {summary}" if summary else note
         return f"[Attached file processed - summary: {summary}]"
     except Exception as e:
         logger.warning("Attachment auto-extraction failed: %s", e)
+        return ""
+
+
+def _latest_profile_note() -> str:
+    """
+    Compact note with the user's latest extracted CV profile (best effort).
+
+    Used on turns WITHOUT an attachment so follow-up questions about the CV
+    ("what are my certificates?", "best job for my skills") are answered from
+    the stored extraction instead of guesswork. Empty string when there is
+    no stored resume or the lookup fails - chat must never break on this.
+    """
+    try:
+        from src.tools.ats.ats_tool import profile_context_note
+        from src.tools.ats.store import ExtractionStore
+
+        row = ExtractionStore().latest_resume()
+        if not row:
+            return ""
+        return profile_context_note(row.get("structured") or {},
+                                    row.get("filename") or "")
+    except Exception as e:
+        logger.debug("Latest CV profile note unavailable: %s", e)
         return ""
 
 
@@ -416,7 +433,9 @@ async def chat_message_endpoint(payload: ChatMessageRequest):
             _chat_store.get_messages, payload.session_id, None, 10)
         history = [{"role": r["role"], "content": r["content"]}
                    for r in history_rows]
-        facts = await asyncio.to_thread(_chat_store.get_user_facts)
+        # Stamped facts (value + last-updated date) let the model prefer fresh
+        # data over stale memories.
+        facts = await asyncio.to_thread(_chat_store.get_user_facts_stamped)
 
         # Optional attachment: id of a file uploaded via /v1/uploads (the
         # resume picked from the chat + menu). Tell the model about it and
@@ -424,6 +443,7 @@ async def chat_message_endpoint(payload: ChatMessageRequest):
         message_for_ai = payload.message
         attachment_name = None
         attachment = None
+        context_note = ""  # CV/file data available to the background fact extractor
         if payload.attachment_file_id:
             if _upload_store is None:
                 raise HTTPException(
@@ -446,7 +466,16 @@ async def chat_message_endpoint(payload: ChatMessageRequest):
                       f"{int(attached.get('size_bytes') or 0) // 1024} KB)]")
             if extraction_note:
                 prefix += "\n" + extraction_note
+                context_note = extraction_note
             message_for_ai = prefix + "\n\n" + payload.message
+        else:
+            # Follow-up turn without an attachment: re-inject the latest stored
+            # CV profile so questions like "what are my certificates" are
+            # answered from the extracted data, not from guesswork.
+            profile_note = await asyncio.to_thread(_latest_profile_note)
+            if profile_note:
+                context_note = profile_note
+                message_for_ai = profile_note + "\n\n" + payload.message
 
         result = await asyncio.wait_for(
             asyncio.to_thread(
@@ -463,12 +492,15 @@ async def chat_message_endpoint(payload: ChatMessageRequest):
         await asyncio.to_thread(
             _chat_store.add_message, payload.session_id, "assistant", reply)
 
-        # Long-term memory: extract personal facts in the background.
+        # Long-term memory: extract personal facts in the background. The CV
+        # context note (this turn's extraction, or the stored profile) lets the
+        # extractor resolve references like "the skills in my CV".
         import threading
 
         def _extract():
             try:
-                new_facts = _smart_ask.extract_facts(payload.message, reply)
+                new_facts = _smart_ask.extract_facts(
+                    payload.message, reply, extra_context=context_note)
                 if new_facts:
                     _chat_store.upsert_facts(new_facts)
             except Exception as ex:

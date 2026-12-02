@@ -169,12 +169,16 @@ class ExtractionStore:
             return None
 
     def latest_resume(self, user_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
-        """Most recent extracted resume profile for the user (score mode)."""
+        """Most recently UPDATED extracted resume profile for the user.
+
+        Ordered by updated_at (not created_at) so a re-extracted file wins
+        over older rows even when its original insert predates them.
+        """
         uid = user_id or self.default_user_id
         try:
             response = self._rest("GET", "file_extractions", params={
                 "select": COLUMNS, "user_id": f"eq.{uid}",
-                "kind": "eq.resume", "order": "created_at.desc", "limit": 1,
+                "kind": "eq.resume", "order": "updated_at.desc", "limit": 1,
             })
             rows = response.json()
             return rows[0] if rows else None

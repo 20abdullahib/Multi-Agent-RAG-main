@@ -30,9 +30,9 @@ The system ships with Redis response caching, in-process conversation memory, Se
 | 10 | [Development Guide](development.md) | Testing, conventions, how to extend, known issues |
 | 11 | [Market RAG](market-rag.md) | Supabase-backed market RAG: env vars, endpoints, indexing |
 | 12 | [Smart Router](smart-router.md) | Thinking layer: prompt optimization + intent routing (normal/rag/database/tools) |
-| 13 | [Chat](chat-persistence.md) | Persistent conversations, short/long-term memory, personal facts in Supabase |
+| 13 | [Chat](chat-persistence.md) | Persistent conversations, short/long-term memory, personal facts in Supabase, CV-profile re-injection on follow-up turns |
 | 14 | [Uploads](uploads.md) | CV / resume uploads: Supabase Storage bucket, `uploaded_files` table, chat `+` menu, Uploads tab |
-| 15 | [Tools](tools.md) | Tools system: `tools_registry` table, per-tool folders, ATS resume analyzer + NVIDIA OCR |
+| 15 | [Tools](tools.md) | Tools system: `tools_registry` table, per-tool folders, ATS resume analyzer (certifications + links extraction, deterministic memory overwrite) + NVIDIA OCR |
 
 ---
 
@@ -82,6 +82,7 @@ python main.py
 | Retrieval evaluation (Precision@5, Recall@5, MRR, Hit Rate) | `src/evaluation/metrics.py`, `scripts/` |
 | Graceful degradation (cache, memory, planner LLM, and answer model can all fail without crashing the API) | `main.py`, orchestrator |
 | File uploads (CV / resume): chat `+` menu + Uploads tab, Supabase Storage bucket auto-created, paths saved in `uploaded_files` | `src/uploads/`, `frontend/uploads.js` |
+| CV profile extraction (certifications + links) with profile re-injection on every chat turn and deterministic overwrite of stale long-term memory | `src/tools/ats/ats_tool.py`, `src/api/routes.py`, `src/core/smart_ask.py` |
 
 ---
 

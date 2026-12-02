@@ -5,7 +5,8 @@ Modes (auto-detected, see src/tools/registry.py for the full doc):
   extract : a file is attached -> download from Supabase Storage, extract
             the text (text layer first, NVIDIA OCR for scans/images), then
               - CV / resume -> LLM structured extraction (name, contact,
-                skills, experience, education) -> file_extractions table
+                skills, experience, education, certifications, links)
+                -> file_extractions table + long-term user memory
               - any other document -> LLM summary -> file_extractions table
   score   : a job description is pasted -> deterministic, explainable ATS
             score of the latest extracted resume (ats_scorer.py):
@@ -23,7 +24,8 @@ import logging
 import os
 import re
 import threading
-from typing import Any, Dict, Optional
+import time
+from typing import Any, Dict, List, Optional
 
 from openai import OpenAI
 
@@ -74,12 +76,17 @@ PROFILE_SCHEMA_PROMPT = (
     '{"full_name": "", "email": "", "phone": "", "location": "", '
     '"skills": [], "languages": [], '
     '"education": [{"degree": "", "institution": "", "year": ""}], '
+    '"certifications": [{"name": "", "issuer": "", "date": "", "url": ""}], '
     '"experience": [{"title": "", "company": "", "start": "", "end": "", '
-    '"description": ""}], "total_years_experience": 0, "summary": ""}\n'
+    '"description": ""}], "total_years_experience": 0, '
+    '"links": {"github": "", "linkedin": "", "portfolio": ""}, "summary": ""}\n'
     "Rules: skills and languages are lowercase strings; total_years_experience is "
     "a NUMBER estimated from the work history (0 if unclear); summary is two "
     "plain sentences describing the candidate; keep the resume's own language "
-    "for values. Use empty string / empty list when a field is not found."
+    "for values. certifications MUST list EVERY certificate, course or training "
+    "found in the CV with its issuer, date and the URL when one is shown. "
+    "links holds the candidate's own links (github, linkedin, portfolio). "
+    "Use empty string / empty list when a field is not found."
 )
 
 SUMMARY_PROMPT = (
@@ -103,30 +110,48 @@ def _parse_json_object(raw: str) -> Optional[Dict[str, Any]]:
         return None
 
 
-def _extract_profile_llm(text: str) -> Dict[str, Any]:
-    """LLM structured extraction of a resume (JSON schema above)."""
+def _extract_profile_llm(text: str, attempts: int = 3) -> Dict[str, Any]:
+    """
+    LLM structured extraction of a resume (JSON schema above).
+
+    Retries a few times with a short backoff: a single transient failure
+    (timeout, rate limit, truncated/missing JSON) must NOT be remembered as
+    "this file has no profile" - that used to poison the cached extraction
+    row permanently (structured={} + raw-text summary).
+    """
     client = _llm()
     if client is None:
         return {}
-    try:
-        response = client.chat.completions.create(
-            model=EXTRACT_MODEL,
-            messages=[
-                {"role": "system", "content": PROFILE_SCHEMA_PROMPT},
-                {"role": "user", "content": text[:24000]},
-            ],
-            max_tokens=int(os.getenv("ATS_EXTRACT_MAX_TOKENS", "2000")),
-            temperature=0.1,
-            extra_body={"reasoning_effort": "low"},
-        )
-        raw = response.choices[0].message.content or ""
-        profile = _parse_json_object(raw)
-        if profile is None:
-            logger.warning("ATS tool: profile extraction returned no JSON.")
-        return profile or {}
-    except Exception as e:
-        logger.warning("ATS tool: profile extraction LLM call failed: %s", e)
-        return {}
+    attempts = max(1, attempts)
+    last_err: Any = None
+    for attempt in range(1, attempts + 1):
+        try:
+            response = client.chat.completions.create(
+                model=EXTRACT_MODEL,
+                messages=[
+                    {"role": "system", "content": PROFILE_SCHEMA_PROMPT},
+                    {"role": "user", "content": text[:24000]},
+                ],
+                max_tokens=int(os.getenv("ATS_EXTRACT_MAX_TOKENS", "4000")),
+                temperature=0.1,
+                extra_body={"reasoning_effort": "low"},
+            )
+            raw = response.choices[0].message.content or ""
+            profile = _parse_json_object(raw)
+            if profile:
+                return profile
+            last_err = "no JSON in LLM output"
+            logger.warning("ATS tool: profile extraction returned no JSON "
+                           "(attempt %s/%s).", attempt, attempts)
+        except Exception as e:
+            last_err = e
+            logger.warning("ATS tool: profile extraction LLM call failed "
+                           "(attempt %s/%s): %s", attempt, attempts, e)
+        if attempt < attempts:
+            time.sleep(1.5 * attempt)  # small backoff before the next try
+    logger.warning("ATS tool: profile extraction failed after %s attempt(s): %s",
+                   attempts, last_err)
+    return {}
 
 
 def _summarize_llm(text: str) -> str:
@@ -182,11 +207,119 @@ def _is_arabic(text: str) -> bool:
     return bool(re.search(r"[\u0600-\u06FF]", text or ""))
 
 
+def profile_context_note(profile: Dict[str, Any], filename: str = "") -> str:
+    """
+    Compact bracketed note describing an extracted CV profile, injected into
+    the AI context on the attach turn AND on every follow-up turn (routes.py),
+    so questions about the CV (skills, certificates, education) are answered
+    from the stored extraction. Returns "" when nothing useful is known.
+    """
+    if not isinstance(profile, dict) or not profile:
+        return ""
+    bits: List[str] = []
+    if profile.get("full_name"):
+        bits.append(f"name: {profile['full_name']}")
+    if profile.get("location"):
+        bits.append(f"location: {profile['location']}")
+    if profile.get("skills"):
+        bits.append("skills: " + ", ".join(str(x) for x in profile["skills"][:14]))
+    if profile.get("languages"):
+        bits.append("languages: " + ", ".join(str(x) for x in profile["languages"][:8]))
+    if profile.get("total_years_experience"):
+        bits.append(f"~{profile['total_years_experience']} yrs experience")
+    if profile.get("education"):
+        edu_bits = []
+        for e in profile["education"][:3]:
+            if not isinstance(e, dict):
+                continue
+            degree = (e.get("degree") or "").strip()
+            if not degree:
+                continue
+            inst = (e.get("institution") or "").strip()
+            edu_bits.append(degree + (f" @ {inst}" if inst else ""))
+        if edu_bits:
+            bits.append("education: " + "; ".join(edu_bits))
+    if profile.get("certifications"):
+        cert_bits = []
+        for c in profile["certifications"][:8]:
+            if not isinstance(c, dict):
+                continue
+            name = (c.get("name") or "").strip()
+            if not name:
+                continue
+            issuer = (c.get("issuer") or "").strip()
+            url = (c.get("url") or "").strip()
+            cert_bits.append(name + (f" ({issuer})" if issuer else "")
+                             + (f" url: {url}" if url else ""))
+        if cert_bits:
+            bits.append("certifications: " + "; ".join(cert_bits))
+    if not bits:
+        return ""
+    label = f"the user's CV “{filename}”" if filename else "the user's CV"
+    return f"[{label}: " + "; ".join(bits) + "]"
+
+
+def _profile_to_facts(profile: Dict[str, Any]) -> Dict[str, str]:
+    """Flatten a structured CV profile into compact long-term memory facts."""
+    facts: Dict[str, str] = {}
+    if profile.get("full_name"):
+        facts["full_name"] = str(profile["full_name"])
+    if profile.get("location"):
+        facts["location"] = str(profile["location"])
+    if profile.get("email"):
+        facts["email"] = str(profile["email"])
+    if profile.get("skills"):
+        facts["skills"] = ", ".join(str(s) for s in profile["skills"][:20])
+    if profile.get("languages"):
+        facts["languages"] = ", ".join(str(s) for s in profile["languages"][:10])
+    if profile.get("total_years_experience"):
+        facts["experience_years"] = str(profile["total_years_experience"])
+    if profile.get("education"):
+        edu_bits = []
+        for e in profile["education"][:2]:
+            if isinstance(e, dict) and (e.get("degree") or "").strip():
+                inst = (e.get("institution") or "").strip()
+                edu_bits.append(str(e["degree"]).strip()
+                                + (f" @ {inst}" if inst else ""))
+        if edu_bits:
+            facts["education"] = "; ".join(edu_bits)
+    if profile.get("certifications"):
+        names = [(c.get("name") or "").strip()
+                 for c in profile["certifications"][:8] if isinstance(c, dict)]
+        names = [n for n in names if n]
+        if names:
+            facts["certifications"] = "; ".join(names)
+    return facts
+
+
+def _remember_profile_facts(profile: Dict[str, Any],
+                            user_id: Optional[str]) -> None:
+    """
+    Persist CV profile facts into user_memory (long-term memory), best effort.
+
+    Attaching a CV is the user's explicit "save this about me" act, so these
+    profile facts OVERWRITE stale ones (e.g. an old wrong location). Facts the
+    user states in chat afterwards still win: the background fact extractor
+    runs on every exchange and upserts again.
+    """
+    facts = _profile_to_facts(profile or {})
+    if not facts:
+        return
+    try:
+        from src.memory.chat_store import ChatStore
+
+        ChatStore().upsert_facts(facts, user_id)
+        logger.info("ATS tool: %s CV fact(s) saved to long-term memory.", len(facts))
+    except Exception as e:
+        logger.warning("ATS tool: saving CV facts to memory failed: %s", e)
+
+
 def _format_profile_answer(filename: str, profile: Dict[str, Any],
-                           ocr_used: bool, arabic: bool) -> str:
+                           ocr_used: bool, arabic: bool,
+                           intro: Optional[str] = None) -> str:
     """Human-readable extraction report for the chat reply."""
     if arabic:
-        head = f"تم استخراج المعلومات من الملف المرفق «{filename}»:"
+        head = intro or f"تم استخراج المعلومات من الملف المرفق «{filename}»:"
         ocr_note = ("\n(تم استخدام OCR للنماذج الممسوحة ضوئياً.)" if ocr_used else "")
         lines = [head]
         if profile.get("full_name"):
@@ -199,10 +332,39 @@ def _format_profile_answer(filename: str, profile: Dict[str, Any],
             lines.append("• المهارات: " + ", ".join(profile["skills"][:15]))
         if profile.get("total_years_experience"):
             lines.append(f"• سنوات الخبرة: ~{profile['total_years_experience']}")
+        if profile.get("education"):
+            edu = [e for e in profile["education"][:3] if isinstance(e, dict)]
+            edu_line = "; ".join(
+                (e.get("degree") or "") + ((" @ " + e["institution"]) if e.get("institution") else "")
+                for e in edu if (e.get("degree") or "").strip())
+            if edu_line:
+                lines.append(f"• التعليم: {edu_line}")
+        if profile.get("certifications"):
+            cert_bits = []
+            for c in profile["certifications"][:6]:
+                if not isinstance(c, dict):
+                    continue
+                name = (c.get("name") or "").strip()
+                if not name:
+                    continue
+                part = name
+                if c.get("issuer"):
+                    part += f" - {c['issuer']}"
+                if c.get("date"):
+                    part += f" ({c['date']})"
+                if c.get("url"):
+                    part += f" [{c['url']}]"
+                cert_bits.append(part)
+            if cert_bits:
+                lines.append("• الشهادات: " + "; ".join(cert_bits))
+        if isinstance(profile.get("links"), dict):
+            links_line = ", ".join(f"{k}: {v}" for k, v in profile["links"].items() if v)
+            if links_line:
+                lines.append(f"• الروابط: {links_line}")
         if profile.get("summary"):
             lines.append(f"• ملخص: {profile['summary']}")
         return "\n".join(lines) + ocr_note
-    head = f"Extracted from the attached file “{filename}”:"
+    head = intro or f"Extracted from the attached file “{filename}”:"
     ocr_note = ("\n(OCR was used to read the scanned pages.)" if ocr_used else "")
     lines = [head]
     if profile.get("full_name"):
@@ -224,6 +386,28 @@ def _format_profile_answer(filename: str, profile: Dict[str, Any],
         lines.append("• Education: " + "; ".join(
             (e.get("degree") or "") + ((" @ " + e["institution"]) if e.get("institution") else "")
             for e in edu if isinstance(e, dict)))
+    if profile.get("certifications"):
+        cert_bits = []
+        for c in profile["certifications"][:6]:
+            if not isinstance(c, dict):
+                continue
+            name = (c.get("name") or "").strip()
+            if not name:
+                continue
+            part = name
+            if c.get("issuer"):
+                part += f" - {c['issuer']}"
+            if c.get("date"):
+                part += f" ({c['date']})"
+            if c.get("url"):
+                part += f" [{c['url']}]"
+            cert_bits.append(part)
+        if cert_bits:
+            lines.append("• Certifications: " + "; ".join(cert_bits))
+    if isinstance(profile.get("links"), dict):
+        links_line = ", ".join(f"{k}: {v}" for k, v in profile["links"].items() if v)
+        if links_line:
+            lines.append(f"• Links: {links_line}")
     if profile.get("summary"):
         lines.append(f"• Summary: {profile['summary']}")
     return "\n".join(lines) + ocr_note
@@ -245,8 +429,29 @@ def extract_attachment(attachment: Dict[str, Any], force: bool = False
     if not force and file_id is not None:
         existing = store.get(file_id, user_id)
         if existing and (existing.get("structured") or existing.get("summary")):
-            logger.info("ATS tool: cached extraction reused for file %s.", file_id)
-            return existing
+            existing_structured = existing.get("structured") or {}
+            if existing.get("kind") == "resume" and not existing_structured:
+                # A previous extraction attempt FAILED (LLM returned no JSON):
+                # the cached row only carries a raw-text summary. Never trust
+                # it as the profile - fall through and re-extract (self-heal).
+                logger.info("ATS tool: cached extraction for file %s has an "
+                            "empty structured profile (previous failure) - "
+                            "re-extracting.", file_id)
+            elif (existing.get("kind") == "resume" and existing_structured
+                    and "certifications" not in existing_structured):
+                # Row predates the certifications/links schema - re-extract it
+                # once so the stored profile is complete again.
+                logger.info("ATS tool: cached extraction for file %s uses the "
+                            "old schema (no certifications) - re-extracting.",
+                            file_id)
+            else:
+                if existing.get("kind") == "resume" and existing_structured:
+                    # Keep long-term memory in sync even on the cached path
+                    # (cheap; only profile keys are written).
+                    _remember_profile_facts(existing_structured, user_id)
+                logger.info("ATS tool: cached extraction reused for file %s.",
+                            file_id)
+                return existing
 
     filename, data, mime = _download_attachment(attachment)
     parsed = _get_parser().extract(filename, data, mime)
@@ -276,6 +481,10 @@ def extract_attachment(attachment: Dict[str, Any], force: bool = False
         ocr_used=bool(parsed.get("ocr_used")),
         model=model_used,
     )
+    if kind == "resume" and profile:
+        # CV attached = the user's latest declaration of their details:
+        # overwrite the profile facts in long-term memory.
+        _remember_profile_facts(profile, user_id)
     result = row or {
         "file_id": file_id, "user_id": user_id, "kind": kind,
         "filename": filename, "structured": structured, "summary": summary,
@@ -365,6 +574,175 @@ def _format_score_report(report: Dict[str, Any], filename: str,
         lines.append("• Tips: " + " ".join(report["tips"][:3]))
     return "\n".join(lines)
 
+# ---------------------------------------------------------------------------
+# QA from the stored profile (no-attachment follow-up turns)
+# ---------------------------------------------------------------------------
+_PROFILE_QA_WORDS = (
+    # English section / fact words
+    "skill", "language", "education", "degree", "university", "college",
+    "experience", "work history", "certif", "certificate", "course",
+    "training", "email", "phone", "contact", "location", "address",
+    "github", "linkedin", "portfolio", "summary", "sections",
+    # Arabic
+    "مهارات", "لغات", "تعليم", "جامعة", "كلية", "خبرة", "خبرات", "شهاد",
+    "دورات", "دورة", "بريد", "هاتف", "تواصل", "روابط", "سيرة",
+)
+_CV_WORDS = ("cv", "resume", "curriculum", "سيرة")
+
+
+def _mentions_profile(prompt: str) -> bool:
+    """Does the prompt talk about the user's CV/resume or one of its sections?"""
+    low = (prompt or "").lower()
+    return (any(w in low for w in _CV_WORDS)
+            or any(w in low for w in _PROFILE_QA_WORDS))
+
+
+def _answer_profile_question(prompt: str, stored: Dict[str, Any],
+                             arabic: bool) -> str:
+    """
+    Deterministic answer about the stored CV profile for no-attachment turns
+    that the router sent to the ATS tool. When the question is clearly about
+    one section, answer with just that section; otherwise return the full
+    profile ("give me all sections in the cv" -> everything).
+    """
+    profile = stored.get("structured") or {}
+    fname = stored.get("filename") or "CV"
+    low = (prompt or "").lower()
+
+    def wants(*words: str) -> bool:
+        return any(w in low for w in words)
+
+    # ---- certifications ----
+    if wants("certif", "certificate", "course", "training",
+             "شهادات", "شهادة", "دورات", "دورة"):
+        certs = [c for c in (profile.get("certifications") or [])
+                 if isinstance(c, dict) and (c.get("name") or "").strip()]
+        if arabic:
+            lines = [f"الشهادات في سيرتك الذاتية «{fname}»:"]
+            if not certs:
+                lines.append("• لم يتم العثور على شهادات في السيرة المستخرجة.")
+        else:
+            lines = [f"Certifications in your CV “{fname}”:"]
+            if not certs:
+                lines.append("• No certifications were found in the extracted CV.")
+        for c in certs:
+            part = (c.get("name") or "").strip()
+            if c.get("issuer"):
+                part += f" - {c['issuer']}"
+            if c.get("date"):
+                part += f" ({c['date']})"
+            if c.get("url"):
+                part += f" [{c['url']}]"
+            lines.append(f"• {part}")
+        return "\n".join(lines)
+
+    # ---- skills & languages ----
+    if wants("skill", "language", "مهارات", "لغات"):
+        skills = [str(s) for s in (profile.get("skills") or []) if str(s).strip()]
+        langs = [str(x) for x in (profile.get("languages") or []) if str(x).strip()]
+        if arabic:
+            lines = [f"المهارات في سيرتك الذاتية «{fname}»:"]
+            if skills:
+                lines.append("• المهارات: " + ", ".join(skills[:25]))
+            if langs:
+                lines.append("• اللغات: " + ", ".join(langs[:10]))
+            if not skills and not langs:
+                lines.append("• لم يتم العثور على مهارات في السيرة المستخرجة.")
+        else:
+            lines = [f"Skills in your CV “{fname}”:"]
+            if skills:
+                lines.append("• Skills: " + ", ".join(skills[:25]))
+            if langs:
+                lines.append("• Languages: " + ", ".join(langs[:10]))
+            if not skills and not langs:
+                lines.append("• No skills were found in the extracted CV.")
+        return "\n".join(lines)
+
+    # ---- education ----
+    if wants("education", "degree", "university", "college",
+             "تعليم", "جامعة", "كلية"):
+        edu = [e for e in (profile.get("education") or [])
+               if isinstance(e, dict) and (e.get("degree") or "").strip()]
+        if arabic:
+            lines = [f"التعليم في سيرتك الذاتية «{fname}»:"]
+            if not edu:
+                lines.append("• لم يتم العثور على تعليم في السيرة المستخرجة.")
+        else:
+            lines = [f"Education in your CV “{fname}”:"]
+            if not edu:
+                lines.append("• No education entries were found in the extracted CV.")
+        for e in edu:
+            part = (e.get("degree") or "").strip()
+            if e.get("institution"):
+                part += f" @ {e['institution']}"
+            if e.get("year"):
+                part += f" ({e['year']})"
+            lines.append(f"• {part}")
+        return "\n".join(lines)
+
+    # ---- experience ----
+    if wants("experience", "work history", "خبرة", "خبرات", "عمل"):
+        exp = [e for e in (profile.get("experience") or [])
+               if isinstance(e, dict) and ((e.get("title") or "").strip()
+                                           or (e.get("company") or "").strip())]
+        if arabic:
+            lines = [f"الخبرات في سيرتك الذاتية «{fname}»:"]
+            if not exp:
+                lines.append("• لم يتم العثور على خبرات في السيرة المستخرجة.")
+        else:
+            lines = [f"Experience in your CV “{fname}”:"]
+            if not exp:
+                lines.append("• No experience entries were found in the extracted CV.")
+        for e in exp:
+            part = (e.get("title") or "").strip()
+            if e.get("company"):
+                part += f" @ {e['company']}"
+            period = " - ".join(x for x in ((e.get("start") or "").strip(),
+                                            (e.get("end") or "").strip()) if x)
+            if period:
+                part += f" ({period})"
+            lines.append(f"• {part}")
+        if profile.get("total_years_experience"):
+            if arabic:
+                lines.append(f"• إجمالي الخبرة: ~{profile['total_years_experience']} سنة")
+            else:
+                lines.append(f"• Total: ~{profile['total_years_experience']} year(s)")
+        return "\n".join(lines)
+
+    # ---- contact & links ----
+    if wants("email", "phone", "contact", "location", "address", "github",
+             "linkedin", "portfolio", "تواصل", "بريد", "هاتف", "رقم", "روابط"):
+        bits = []
+        if profile.get("email"):
+            bits.append(f"email: {profile['email']}")
+        if profile.get("phone"):
+            bits.append(f"phone: {profile['phone']}")
+        if profile.get("location"):
+            bits.append(f"location: {profile['location']}")
+        if isinstance(profile.get("links"), dict):
+            bits.extend(f"{k}: {v}" for k, v in profile["links"].items() if v)
+        if arabic:
+            lines = [f"بيانات التواصل من سيرتك الذاتية «{fname}»:"]
+            lines.extend(f"• {b}" for b in bits)
+            if not bits:
+                lines.append("• لا توجد بيانات تواصل في السيرة المستخرجة.")
+        else:
+            lines = [f"Contact details from your CV “{fname}”:"]
+            lines.extend(f"• {b}" for b in bits)
+            if not bits:
+                lines.append("• No contact details were found in the extracted CV.")
+        return "\n".join(lines)
+
+    # ---- default: everything ----
+    if arabic:
+        intro = f"إليك كل ما تم استخراجه من سيرتك الذاتية «{fname}»:"
+    else:
+        intro = f"Here's everything extracted from your CV “{fname}”:"
+    return _format_profile_answer(fname, profile,
+                                  bool(stored.get("ocr_used")), arabic,
+                                  intro=intro)
+
+
 def run_ats_tool(prompt: str, filters: Optional[Dict[str, Any]] = None,
                  attachment: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """
@@ -421,12 +799,19 @@ def run_ats_tool(prompt: str, filters: Optional[Dict[str, Any]] = None,
                               "The file was processed and stored.")
             return {"answer": answer}
 
+        # ---------------- QA from the stored profile ----------------
+        # No attachment and no JD: if we already hold an extracted CV profile,
+        # answer the question from it instead of printing the usage help.
+        stored = ExtractionStore().latest_resume()
+        if stored and stored.get("structured") and _mentions_profile(prompt):
+            return {"answer": _answer_profile_question(prompt, stored, arabic)}
+
         # ---------------- Fallback: usage help ----------------
         help_en = (
             "I'm the ATS Resume Analyzer. Two things I can do:\n"
             "1. Attach your CV (PDF, DOCX or image) in the chat and I'll extract "
-            "your information from it - name, contact details, skills, experience "
-            "and education - and remember it for later answers.\n"
+            "your information from it - name, contact details, skills, experience, "
+            "education and certifications - and remember it for later answers.\n"
             "2. Paste a job description and ask \"score my resume against this "
             "job\" - I'll compare your CV with the requirements and give you a "
             "Shortlist / Review / Reject decision with the missing skills and "
